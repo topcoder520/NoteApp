@@ -15,9 +15,13 @@ import {
   restoreExtractedBackup,
 } from '../../../src/core/backup/backupArchive.js';
 import {
+  AUTO_BACKUP_MAX_BYTES,
   autoBackupIsDue,
   autoBackupNamesToPrune,
+  autoBackupStoragePlan,
   buildAutoBackupName,
+  normalizeAutoBackupMaxBytes,
+  normalizeAutoBackupRetention,
   parseAutoBackupTime,
   sortAutoBackupNames,
 } from '../../../src/core/backup/backupNaming.js';
@@ -502,5 +506,28 @@ describe('automatic backup naming', () => {
     ));
     expect(autoBackupNamesToPrune(names)).toHaveLength(2);
     expect(autoBackupNamesToPrune(names)).toEqual([names[1], names[0]]);
+  });
+
+  it('prunes automatic backups by count and total size while keeping the newest', () => {
+    const names = Array.from({ length: 5 }, (_, index) => (
+      buildAutoBackupName(new Date(Date.UTC(2026, 0, index + 1)))
+    ));
+    const sizes = Object.fromEntries(names.map((name) => [name, 100]));
+
+    expect(autoBackupStoragePlan({ names, sizes, keep: 3, maxBytes: 0 }))
+      .toEqual([names[1], names[0]]);
+    expect(autoBackupStoragePlan({ names, sizes, keep: 7, maxBytes: 250 }))
+      .toEqual([names[2], names[1], names[0]]);
+    expect(autoBackupStoragePlan({ names, sizes, keep: 7, maxBytes: 50 }))
+      .toEqual([names[3], names[2], names[1], names[0]]);
+  });
+
+  it('normalizes automatic backup policy settings', () => {
+    expect(normalizeAutoBackupRetention('3')).toBe(3);
+    expect(normalizeAutoBackupRetention('0')).toBe(7);
+    expect(normalizeAutoBackupRetention('99')).toBe(7);
+    expect(normalizeAutoBackupMaxBytes('0')).toBe(0);
+    expect(normalizeAutoBackupMaxBytes('-1')).toBe(AUTO_BACKUP_MAX_BYTES);
+    expect(normalizeAutoBackupMaxBytes('')).toBe(AUTO_BACKUP_MAX_BYTES);
   });
 });

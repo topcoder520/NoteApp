@@ -1,4 +1,3 @@
-import { autoBackupIsDue } from '@/core/backup/backupNaming.js';
 import { getAppContext } from './context.js';
 
 let scheduled = false;
@@ -16,10 +15,8 @@ export function scheduleAutoBackupIfNeeded() {
       if (context.platform.kind !== 'cordova') return;
       const files = context.platform.backupFiles;
       if (!files) return;
-      const names = await files.listInternalBackups();
-      if (!autoBackupIsDue(names)) return;
-      const { runAutoBackup } = await import('./backupManager.js');
-      await runAutoBackup();
+      const { autoBackupIfDue } = await import('./backupManager.js');
+      await autoBackupIfDue();
     } catch (error) {
       console.warn('Auto backup skipped', error);
     }

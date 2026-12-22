@@ -1,5 +1,10 @@
 export const AUTO_BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const AUTO_BACKUP_RETENTION = 7;
+export const AUTO_BACKUP_MAX_BYTES = 4 * 1024 * 1024 * 1024;
+export const AUTO_BACKUP_RETENTION_OPTIONS = [1, 2, 3, 5, 7];
+export const AUTO_BACKUP_SIZE_OPTIONS = [2, 4, 8, 0].map(
+  (gigabytes) => gigabytes * 1024 * 1024 * 1024,
+);
 export const AUTO_BACKUP_PREFIX = 'auto-';
 export const MANUAL_BACKUP_PREFIX = 'NoteApp-backup-';
 
@@ -69,4 +74,50 @@ export function autoBackupNamesToPrune(names, keep = AUTO_BACKUP_RETENTION) {
   return sortAutoBackupNames(
     names.filter((name) => parseAutoBackupTime(name) != null),
   ).slice(keep);
+}
+
+export function normalizeAutoBackupRetention(value, fallback = AUTO_BACKUP_RETENTION) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 1) return fallback;
+  return Math.min(AUTO_BACKUP_RETENTION, Math.floor(number));
+}
+
+export function normalizeAutoBackupMaxBytes(value, fallback = AUTO_BACKUP_MAX_BYTES) {
+  if (value == null || value === '') return fallback;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return fallback;
+  return Math.floor(number);
+}
+
+/**
+ * Chooses old automatic backups to remove so both the configured count and
+ * total-size limits hold. The newest automatic backup is always retained, even
+ * when it alone exceeds the size limit.
+ */
+export function autoBackupStoragePlan({
+  names = [],
+  sizes = {},
+  keep = AUTO_BACKUP_RETENTION,
+  maxBytes = AUTO_BACKUP_MAX_BYTES,
+} = {}) {
+  const autoNames = sortAutoBackupNames(
+    names.filter((name) => parseAutoBackupTime(name) != null),
+  );
+  if (autoNames.length <= 1) return [];
+  const keepLimit = normalizeAutoBackupRetention(keep);
+  const byteLimit = normalizeAutoBackupMaxBytes(maxBytes);
+  const sizeOf = (name) => Math.max(0, Number(sizes[name]) || 0);
+  let totalBytes = autoNames.reduce((sum, name) => sum + sizeOf(name), 0);
+  let count = autoNames.length;
+  let removed = 0;
+  while (
+    count > 1
+    && (count > keepLimit || (byteLimit > 0 && totalBytes > byteLimit))
+  ) {
+    const name = autoNames[autoNames.length - 1 - removed];
+    totalBytes -= sizeOf(name);
+    removed += 1;
+    count -= 1;
+  }
+  return autoNames.slice(autoNames.length - removed);
 }

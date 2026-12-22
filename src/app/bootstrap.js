@@ -2,6 +2,7 @@ import { createDataLayer } from '@/core/data/createDataLayer.js';
 import { runMigrations } from '@/core/db/migrations.js';
 import { createPlatform } from '@/platform/index.js';
 import { setAppContext } from './context.js';
+import { SetSecureDisplay } from '@/plugin/secureDisplay.js';
 import {
   copyLegacyOriginStorage,
   migrateLegacyWebSettings,
@@ -26,6 +27,12 @@ export async function bootstrapApp() {
   const dataLayer = createDataLayer(database, { resourceStore });
   const context = { platform, resourceStore, ...dataLayer };
   setAppContext(context);
+  try {
+    const lockEnabled = await context.services.settings.getBoolean('openFingerprint', false);
+    await SetSecureDisplay(lockEnabled);
+  } catch (error) {
+    console.warn('Unable to apply screen protection', error);
+  }
   const originCopy = await copyLegacyOriginStorage(context.services);
   if (originCopy.status === 'failed' || originCopy.status === 'unavailable') {
     console.warn('Legacy web origin storage copy skipped', originCopy.error || originCopy.status);

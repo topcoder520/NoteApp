@@ -28,6 +28,9 @@
         close-on-click-action @cancel="onCancel" />
     <van-action-sheet v-model:show="showScreenshotSheet" @select="onSelectScreenshot"
         :actions="screenshotActions" cancel-text="取消" close-on-click-action />
+    <van-action-sheet v-model:show="showAttachmentSheet" @select="onSelectAttachmentAction"
+        :actions="attachmentActions" :description="attachmentTitle" cancel-text="取消"
+        close-on-click-action />
     <van-popup v-model:show="showRightMenu" position="right" :style="{ width: '80%', height: '100%' }">
         <p class="menutitle">{{ categoryName }}</p>
         <div class="menubox" ref="menuRef">
@@ -68,10 +71,15 @@ import { getAppContext, getServices } from '@/app/context.js';
 import { describeLongScreenshotProgress } from '@/app/longScreenshotProgress.js';
 
 import { copyText } from '@/plugin/clipboard';
+import {
+    readerAttachmentActions,
+    resolveAttachmentName,
+    safeAttachmentName,
+} from '@/app/readerAttachmentActions.js';
 
 import NoteReader from '@/components/NoteReader.vue';
 
-import { fileOpener } from '@/plugin/file'
+import { fileOpener, fileSharer, saveFileToDownloads } from '@/plugin/file'
 
 export default {
     name: 'ViewNoteView',
@@ -219,19 +227,72 @@ export default {
             showImagePreview({ images: urls, startPosition: index < 0 ? 0 : index });
         };
 
-        const openReaderAttachment = async ({ resourceId, mime }) => {
+        const showAttachmentSheet = ref(false);
+        const attachmentActions = ref([]);
+        const attachmentTitle = ref('附件');
+        let pendingAttachment = null;
+
+        const openReaderAttachment = async ({ resourceId, mime, fileName }) => {
             try {
                 const resource = await getServices().resources.getResource(resourceId);
                 if (!resource) throw new Error('附件不存在');
-                if (getAppContext().platform.kind === 'cordova') {
-                    const path = `${window.cordova.file.dataDirectory}resources/${resource.relPath}`;
-                    await fileOpener(path, resource.mime || mime || '');
-                } else {
+                if (getAppContext().platform.kind !== 'cordova') {
                     const url = await getServices().resources.createObjectUrl(resourceId);
                     window.open(url, '_blank', 'noopener');
+                    return;
                 }
+                pendingAttachment = { resourceId, mime, fileName };
+                attachmentTitle.value = resolveAttachmentName({
+                    fileName,
+                    originalName: resource.originalName,
+                    relPath: resource.relPath,
+                });
+                attachmentActions.value = readerAttachmentActions(true);
+                showAttachmentSheet.value = true;
             } catch (error) {
                 Toast.fail(`打开附件失败：${error?.message || error}`);
+            }
+        };
+
+        const onSelectAttachmentAction = async (action) => {
+            showAttachmentSheet.value = false;
+            const pending = pendingAttachment;
+            if (!pending) return;
+            try {
+                const resource = await getServices().resources.getResource(pending.resourceId);
+                if (!resource) throw new Error('附件不存在');
+                const path = `${window.cordova.file.dataDirectory}resources/${resource.relPath}`;
+                const mime = resource.mime || pending.mime || '';
+                if (action?.name === '打开') {
+                    await fileOpener(path, mime);
+                } else if (action?.name === '分享') {
+                    await fileSharer(path, mime);
+                } else if (action?.name === '保存到下载') {
+                    const name = safeAttachmentName(resolveAttachmentName({
+                        fileName: pending.fileName,
+                        originalName: resource.originalName,
+                        relPath: resource.relPath,
+                    }));
+                    showLoadingToast('正在保存附件…');
+                    try {
+                        const result = await saveFileToDownloads(path, name, mime);
+                        closeToast();
+                        if (result?.cancelled) {
+                            Toast('已取消');
+                        } else if (result?.via === 'mediaStore') {
+                            Toast.success(
+                                `已保存到 ${result.relativePath || 'Download/NoteApp'}/${result.name || name}`,
+                            );
+                        } else {
+                            Toast.success('附件已保存');
+                        }
+                    } catch (error) {
+                        closeToast();
+                        throw error;
+                    }
+                }
+            } catch (error) {
+                Toast.fail(`附件操作失败：${error?.message || error}`);
             }
         };
 
@@ -452,6 +513,10 @@ export default {
             screenshotActions,
             screenshotProgress,
             onSelectScreenshot,
+            showAttachmentSheet,
+            attachmentActions,
+            attachmentTitle,
+            onSelectAttachmentAction,
             selectSheet,
             noteContent,
 

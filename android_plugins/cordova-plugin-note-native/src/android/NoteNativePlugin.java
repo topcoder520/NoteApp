@@ -30,6 +30,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.view.ViewParent;
 
 import androidx.biometric.BiometricManager;
@@ -91,6 +92,74 @@ public class NoteNativePlugin extends CordovaPlugin {
     private CallbackContext exportFileCallback;
     private CallbackContext pickLegacyFolderCallback;
     private File exportSourceFile;
+    private volatile OperationState operationState;
+
+    private static final class OperationState {
+        final String label;
+        final long total;
+        final boolean cancelable;
+        volatile long completed;
+        volatile boolean cancelled;
+        volatile boolean active = true;
+
+        OperationState(String label, long total, boolean cancelable) {
+            this.label = label;
+            this.total = total;
+            this.cancelable = cancelable;
+        }
+    }
+
+    private OperationState beginOperation(String label, long total, boolean cancelable) {
+        OperationState state = new OperationState(label, total, cancelable);
+        operationState = state;
+        return state;
+    }
+
+    private void endOperation(OperationState state) {
+        if (state != null) state.active = false;
+        if (operationState == state) operationState = null;
+    }
+
+    private void markOperation(OperationState state, long completed) {
+        if (state != null) state.completed = completed;
+    }
+
+    private static void checkOperationCancelled(OperationState state) throws IOException {
+        if (state != null && state.cancelled) throw new IOException("操作已取消");
+    }
+
+    private void getOperationProgress(CallbackContext callbackContext) {
+        try {
+            OperationState state = operationState;
+            JSONObject result = new JSONObject();
+            if (state != null && state.active) {
+                result.put("active", true);
+                result.put("label", state.label);
+                result.put("completed", state.completed);
+                result.put("total", state.total);
+                result.put("cancelable", state.cancelable);
+                result.put("cancelled", state.cancelled);
+            } else {
+                result.put("active", false);
+            }
+            callbackContext.success(result);
+        } catch (JSONException error) {
+            callbackContext.error("getOperationProgress failed: " + error.getMessage());
+        }
+    }
+
+    private void cancelOperation(CallbackContext callbackContext) {
+        try {
+            OperationState state = operationState;
+            boolean cancelled = state != null && state.active && state.cancelable;
+            if (cancelled) state.cancelled = true;
+            JSONObject result = new JSONObject();
+            result.put("cancelled", cancelled);
+            callbackContext.success(result);
+        } catch (JSONException error) {
+            callbackContext.error("cancelOperation failed: " + error.getMessage());
+        }
+    }
 
     @Override
     public boolean execute(String action, JSONArray args, CallbackContext callbackContext)
@@ -113,6 +182,10 @@ public class NoteNativePlugin extends CordovaPlugin {
         }
         if ("biometricAuthenticate".equals(action)) {
             authenticateWithBiometric(args.optJSONObject(0), callbackContext);
+            return true;
+        }
+        if ("setSecureDisplay".equals(action)) {
+            setSecureDisplay(args.optJSONObject(0), callbackContext);
             return true;
         }
         if ("copyText".equals(action)) {
@@ -143,6 +216,10 @@ public class NoteNativePlugin extends CordovaPlugin {
             copyContentUriToCache(args.optJSONObject(0), callbackContext);
             return true;
         }
+        if ("copyInternalBackupToCache".equals(action)) {
+            copyInternalBackupToCache(args.optJSONObject(0), callbackContext);
+            return true;
+        }
         if ("copyFileToDatabase".equals(action)) {
             copyFileToDatabase(args.optJSONObject(0), callbackContext);
             return true;
@@ -169,6 +246,14 @@ public class NoteNativePlugin extends CordovaPlugin {
         }
         if ("extractLegacyFiles".equals(action)) {
             extractLegacyFiles(args.optJSONObject(0), callbackContext);
+            return true;
+        }
+        if ("getOperationProgress".equals(action)) {
+            getOperationProgress(callbackContext);
+            return true;
+        }
+        if ("cancelOperation".equals(action)) {
+            cancelOperation(callbackContext);
             return true;
         }
         if ("composeLongImage".equals(action)) {
@@ -313,6 +398,27 @@ public class NoteNativePlugin extends CordovaPlugin {
         } catch (Exception error) {
             callbackContext.error("biometricAuthenticate failed: " + error.getMessage());
         }
+    }
+
+    private void setSecureDisplay(JSONObject options, CallbackContext callbackContext) {
+        boolean enabled = options != null && options.optBoolean("enabled", false);
+        cordova.getActivity().runOnUiThread(() -> {
+            try {
+                if (enabled) {
+                    cordova.getActivity().getWindow().addFlags(
+                            WindowManager.LayoutParams.FLAG_SECURE);
+                } else {
+                    cordova.getActivity().getWindow().clearFlags(
+                            WindowManager.LayoutParams.FLAG_SECURE);
+                }
+                JSONObject result = new JSONObject();
+                result.put("secure", enabled);
+                callbackContext.success(result);
+            } catch (Exception error) {
+                callbackContext.error(
+                        "setSecureDisplay failed: " + error.getMessage());
+            }
+        });
     }
 
     private ClipboardManager clipboardManager() {
@@ -573,6 +679,8 @@ public class NoteNativePlugin extends CordovaPlugin {
 
     private void copyContentUriToCache(JSONObject options, CallbackContext callbackContext) {
         cordova.getThreadPool().execute(() -> {
+            File cacheFile = null;
+            OperationState operation = null;
             try {
                 if (options == null) throw new IOException("缺少文件参数");
                 String rawUri = options.optString("uri", "");
@@ -584,11 +692,22 @@ public class NoteNativePlugin extends CordovaPlugin {
                 }
                 Uri uri = Uri.parse(rawUri);
                 ContentResolver resolver = cordova.getActivity().getContentResolver();
-                File cacheFile = new File(cordova.getActivity().getCacheDir(), name);
+                cacheFile = new File(cordova.getActivity().getCacheDir(), name);
+                long total = queryOpenableSize(resolver, uri);
+                operation = beginOperation("正在读取备份文件", total, true);
                 try (InputStream input = resolver.openInputStream(uri);
                      OutputStream output = new FileOutputStream(cacheFile)) {
                     if (input == null) throw new IOException("无法打开所选文件");
-                    copyStream(input, output);
+                    byte[] buffer = new byte[COPY_BUFFER_SIZE];
+                    long copied = 0;
+                    int read;
+                    while ((read = input.read(buffer)) != -1) {
+                        copied += read;
+                        checkOperationCancelled(operation);
+                        output.write(buffer, 0, read);
+                        markOperation(operation, copied);
+                    }
+                    output.flush();
                 }
                 JSONObject result = new JSONObject();
                 result.put("name", name);
@@ -596,10 +715,81 @@ public class NoteNativePlugin extends CordovaPlugin {
                 result.put("path", Uri.fromFile(cacheFile).toString());
                 callbackContext.success(result);
             } catch (Exception error) {
+                if (cacheFile != null) cacheFile.delete();
                 callbackContext.error(
                         "copyContentUriToCache failed: " + error.getMessage());
+            } finally {
+                if (operation != null) endOperation(operation);
             }
         });
+    }
+
+    private void copyInternalBackupToCache(JSONObject options, CallbackContext callbackContext) {
+        cordova.getThreadPool().execute(() -> {
+            File target = null;
+            OperationState operation = null;
+            try {
+                if (options == null) throw new IOException("缺少文件参数");
+                String name = options.optString("name", "");
+                String cacheName = options.optString("cacheName", "");
+                if (!name.matches("auto-\\d{8}-\\d{9}\\.zip")) {
+                    throw new IOException("无效的自动备份文件名");
+                }
+                if (cacheName.isEmpty() || cacheName.contains("/") || cacheName.contains("\\")
+                        || cacheName.contains("..")) {
+                    throw new IOException("无效的缓存文件名");
+                }
+                File source = new File(
+                        new File(cordova.getActivity().getFilesDir(), "backups"), name);
+                if (!source.isFile()) throw new IOException("备份文件不存在");
+                target = new File(cordova.getActivity().getCacheDir(), cacheName);
+                operation = beginOperation("正在读取自动备份", source.length(), true);
+                try (InputStream input = new FileInputStream(source);
+                     OutputStream output = new FileOutputStream(target)) {
+                    byte[] buffer = new byte[COPY_BUFFER_SIZE];
+                    long copied = 0;
+                    int read;
+                    while ((read = input.read(buffer)) != -1) {
+                        checkOperationCancelled(operation);
+                        output.write(buffer, 0, read);
+                        copied += read;
+                        markOperation(operation, copied);
+                    }
+                    output.flush();
+                }
+                JSONObject result = new JSONObject();
+                result.put("name", cacheName);
+                result.put("size", target.length());
+                result.put("path", Uri.fromFile(target).toString());
+                callbackContext.success(result);
+            } catch (Exception error) {
+                if (target != null) target.delete();
+                callbackContext.error(
+                        "copyInternalBackupToCache failed: " + error.getMessage());
+            } finally {
+                if (operation != null) endOperation(operation);
+            }
+        });
+    }
+
+    private static long queryOpenableSize(ContentResolver resolver, Uri uri) {
+        try (Cursor cursor = resolver.query(
+                uri,
+                new String[]{OpenableColumns.SIZE},
+                null,
+                null,
+                null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (index >= 0 && !cursor.isNull(index)) {
+                    long size = cursor.getLong(index);
+                    if (size > 0) return size;
+                }
+            }
+        } catch (Exception ignored) {
+            // Progress total is best-effort; copying still works without it.
+        }
+        return 0;
     }
 
     private void copyFileToDatabase(JSONObject options, CallbackContext callbackContext) {
@@ -721,7 +911,12 @@ public class NoteNativePlugin extends CordovaPlugin {
     }
 
     private void addBackupFileEntry(
-            ZipOutputStream zip, String entryName, File source, boolean store) throws IOException {
+            ZipOutputStream zip,
+            String entryName,
+            File source,
+            boolean store,
+            OperationState operation) throws IOException {
+        checkOperationCancelled(operation);
         if (!source.isFile()) throw new IOException("Backup source file not found: " + source.getName());
         byte[] buffer = new byte[COPY_BUFFER_SIZE];
         ZipEntry entry = new ZipEntry(entryName);
@@ -731,7 +926,10 @@ public class NoteNativePlugin extends CordovaPlugin {
             CRC32 crc = new CRC32();
             try (InputStream input = new BufferedInputStream(new FileInputStream(source))) {
                 int read;
-                while ((read = input.read(buffer)) != -1) crc.update(buffer, 0, read);
+                while ((read = input.read(buffer)) != -1) {
+                    checkOperationCancelled(operation);
+                    crc.update(buffer, 0, read);
+                }
             }
             entry.setMethod(ZipEntry.STORED);
             entry.setSize(size);
@@ -740,13 +938,20 @@ public class NoteNativePlugin extends CordovaPlugin {
             zip.putNextEntry(entry);
             try (InputStream input = new BufferedInputStream(new FileInputStream(source))) {
                 int read;
-                while ((read = input.read(buffer)) != -1) zip.write(buffer, 0, read);
+                while ((read = input.read(buffer)) != -1) {
+                    checkOperationCancelled(operation);
+                    zip.write(buffer, 0, read);
+                }
             }
         } else {
             entry.setMethod(ZipEntry.DEFLATED);
             zip.putNextEntry(entry);
             try (InputStream input = new BufferedInputStream(new FileInputStream(source))) {
-                copyStream(input, zip);
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    checkOperationCancelled(operation);
+                    zip.write(buffer, 0, read);
+                }
             }
         }
         zip.closeEntry();
@@ -755,6 +960,7 @@ public class NoteNativePlugin extends CordovaPlugin {
     private void buildBackupArchive(JSONObject options, CallbackContext callbackContext) {
         cordova.getThreadPool().execute(() -> {
             File temp = null;
+            OperationState operation = null;
             try {
                 if (options == null) throw new IOException("Missing backup options");
                 File cacheDir = cordova.getActivity().getCacheDir();
@@ -786,11 +992,19 @@ public class NoteNativePlugin extends CordovaPlugin {
                 }
                 File target = childFile(targetDir, targetName);
                 temp = File.createTempFile("backup-", ".part", targetDir);
+                operation = beginOperation(
+                        "正在生成备份", resourceArray.length() + 2L, true);
+                long completed = 0;
                 try (ZipOutputStream zip = new ZipOutputStream(
                         new BufferedOutputStream(new FileOutputStream(temp)))) {
-                    addBackupFileEntry(zip, "manifest.json", manifestFile, false);
-                    addBackupFileEntry(zip, "database.json", databaseFile, false);
+                    addBackupFileEntry(
+                            zip, "manifest.json", manifestFile, false, operation);
+                    markOperation(operation, ++completed);
+                    addBackupFileEntry(
+                            zip, "database.json", databaseFile, false, operation);
+                    markOperation(operation, ++completed);
                     for (int index = 0; index < resourceArray.length(); index += 1) {
+                        checkOperationCancelled(operation);
                         JSONObject item = resourceArray.optJSONObject(index);
                         if (item == null) throw new IOException("Invalid backup resource entry");
                         String relPath = item.optString("relPath", "");
@@ -802,9 +1016,12 @@ public class NoteNativePlugin extends CordovaPlugin {
                                 zip,
                                 "resources/" + relPath,
                                 source,
-                                item.optBoolean("store", false));
+                                item.optBoolean("store", false),
+                                operation);
+                        markOperation(operation, ++completed);
                     }
                 }
+                checkOperationCancelled(operation);
                 replaceWithTempFile(temp, target);
                 temp = null;
                 JSONObject result = new JSONObject();
@@ -817,6 +1034,7 @@ public class NoteNativePlugin extends CordovaPlugin {
             } catch (Exception error) {
                 callbackContext.error("buildBackupArchive failed: " + error.getMessage());
             } finally {
+                if (operation != null) endOperation(operation);
                 if (temp != null) temp.delete();
             }
         });
@@ -885,6 +1103,7 @@ public class NoteNativePlugin extends CordovaPlugin {
     private void extractBackupResources(JSONObject options, CallbackContext callbackContext) {
         cordova.getThreadPool().execute(() -> {
             File temp = null;
+            OperationState operation = null;
             try {
                 if (options == null) throw new IOException("Missing backup options");
                 File source = localBackupSourceFile(options.optString("sourcePath", ""));
@@ -921,11 +1140,14 @@ public class NoteNativePlugin extends CordovaPlugin {
                 if (!tempDir.isDirectory() && !tempDir.mkdirs()) {
                     throw new IOException("Unable to create restore temp directory");
                 }
+                operation = beginOperation("正在恢复附件", expected.size(), true);
+                int progress = 0;
                 Set<String> seenEntries = new HashSet<>();
                 try (ZipInputStream zip = new ZipInputStream(
                         new BufferedInputStream(new FileInputStream(source)))) {
                     ZipEntry entry;
                     while ((entry = zip.getNextEntry()) != null) {
+                        checkOperationCancelled(operation);
                         if (entry.isDirectory()) continue;
                         String name = entry.getName();
                         if (!name.startsWith("resources/")) continue;
@@ -954,6 +1176,7 @@ public class NoteNativePlugin extends CordovaPlugin {
                             byte[] buffer = new byte[COPY_BUFFER_SIZE];
                             int read;
                             while ((read = zip.read(buffer)) != -1) {
+                                checkOperationCancelled(operation);
                                 total += read;
                                 if (total > resource.byteSize) {
                                     throw new IOException(
@@ -973,8 +1196,10 @@ public class NoteNativePlugin extends CordovaPlugin {
                         replaceWithTempFile(temp, target);
                         temp = null;
                         resource.extracted = true;
+                        markOperation(operation, ++progress);
                     }
                 }
+                checkOperationCancelled(operation);
                 int extracted = 0;
                 for (ExpectedBackupResource resource : expected.values()) {
                     if (resource.required && !resource.extracted) {
@@ -991,6 +1216,7 @@ public class NoteNativePlugin extends CordovaPlugin {
                 if (temp != null) temp.delete();
                 callbackContext.error("extractBackupResources failed: " + error.getMessage());
             } finally {
+                if (operation != null) endOperation(operation);
                 if (temp != null) temp.delete();
             }
         });
@@ -1103,6 +1329,7 @@ public class NoteNativePlugin extends CordovaPlugin {
     private void extractLegacyFiles(JSONObject options, CallbackContext callbackContext) {
         cordova.getThreadPool().execute(() -> {
             File temp = null;
+            OperationState operation = null;
             try {
                 if (options == null) throw new IOException("Missing legacy import options");
                 File source = localBackupSourceFile(options.optString("sourcePath", ""));
@@ -1116,9 +1343,15 @@ public class NoteNativePlugin extends CordovaPlugin {
                 long totalBytes = 0;
                 try (ZipFile zip = new ZipFile(source)) {
                     LegacyZipInfo info = findLegacyZipInfo(zip);
+                    operation = beginOperation(
+                            "正在导入旧版数据", info.files.size(), true);
+                    int processed = 0;
                     String databaseBase = info.databaseName.substring(
                             info.databaseName.lastIndexOf('/') + 1);
                     for (Map.Entry<String, ZipEntry> item : info.files.entrySet()) {
+                        processed += 1;
+                        checkOperationCancelled(operation);
+                        markOperation(operation, processed);
                         String name = item.getKey();
                         ZipEntry entry = item.getValue();
                         if (name.equals(info.databaseName)) continue;
@@ -1154,6 +1387,7 @@ public class NoteNativePlugin extends CordovaPlugin {
                             byte[] buffer = new byte[COPY_BUFFER_SIZE];
                             int read;
                             while ((read = input.read(buffer)) != -1) {
+                                checkOperationCancelled(operation);
                                 totalBytes += read;
                                 if (totalBytes > MAX_LEGACY_EXTRACT_BYTES) {
                                     throw new IOException("Legacy backup is too large");
@@ -1166,6 +1400,7 @@ public class NoteNativePlugin extends CordovaPlugin {
                         fileCount += 1;
                     }
                 }
+                checkOperationCancelled(operation);
                 JSONObject result = new JSONObject();
                 result.put("files", fileCount);
                 result.put("bytes", totalBytes);
@@ -1174,6 +1409,7 @@ public class NoteNativePlugin extends CordovaPlugin {
                 if (temp != null) temp.delete();
                 callbackContext.error("extractLegacyFiles failed: " + error.getMessage());
             } finally {
+                if (operation != null) endOperation(operation);
                 if (temp != null) temp.delete();
             }
         });
@@ -1395,8 +1631,8 @@ public class NoteNativePlugin extends CordovaPlugin {
             try {
                 String rawPath = options.optString("sourcePath", "");
                 File source = localFileFromPath(rawPath);
-                String name = options.optString("name", source.getName());
-                if (name.contains("/") || name.contains("\\") || name.contains("..")) {
+                String requestedName = options.optString("name", source.getName());
+                if (requestedName.contains("/") || requestedName.contains("\\") || requestedName.contains("..")) {
                     throw new IOException("无效的文件名");
                 }
                 String kind = options.optString("kind", "download");
@@ -1409,12 +1645,19 @@ public class NoteNativePlugin extends CordovaPlugin {
                         ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                         : MediaStore.Downloads.EXTERNAL_CONTENT_URI;
                 ContentResolver resolver = cordova.getActivity().getContentResolver();
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-                values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-                values.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
-                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-                insertedUri = resolver.insert(collection, values);
+                String savedName = requestedName;
+                for (int attempt = 0; attempt < 10; attempt += 1) {
+                    savedName = attempt == 0
+                            ? requestedName
+                            : appendMediaNameSuffix(requestedName, attempt);
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, savedName);
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                    values.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                    insertedUri = resolver.insert(collection, values);
+                    if (insertedUri != null) break;
+                }
                 if (insertedUri == null) throw new IOException("无法创建媒体文件");
                 try (InputStream input = new BufferedInputStream(new FileInputStream(source));
                      OutputStream output = resolver.openOutputStream(insertedUri)) {
@@ -1426,7 +1669,7 @@ public class NoteNativePlugin extends CordovaPlugin {
                 resolver.update(insertedUri, published, null, null);
                 JSONObject result = new JSONObject();
                 result.put("uri", insertedUri.toString());
-                result.put("name", name);
+                result.put("name", savedName);
                 result.put("relativePath", relativePath);
                 callbackContext.success(result);
             } catch (Exception error) {
@@ -1441,6 +1684,13 @@ public class NoteNativePlugin extends CordovaPlugin {
                         "saveFileToMediaStore failed: " + error.getMessage());
             }
         });
+    }
+
+    private static String appendMediaNameSuffix(String name, int attempt) {
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String extension = dot > 0 ? name.substring(dot) : "";
+        return base + " (" + attempt + ")" + extension;
     }
 
     private void pickFiles(JSONObject options, CallbackContext callbackContext) {
@@ -1492,12 +1742,14 @@ public class NoteNativePlugin extends CordovaPlugin {
 
     private void zipLegacyFolder(Uri treeUri, CallbackContext callbackContext) {
         File output = null;
+        OperationState operation = null;
         try {
             String name = "legacy-folder-" + System.currentTimeMillis() + ".zip";
             output = new File(cordova.getActivity().getCacheDir(), name);
             String rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri);
             int[] fileCount = {0};
             long[] totalBytes = {0};
+            operation = beginOperation("正在压缩旧版文件夹", 0, true);
             try (ZipOutputStream zip = new ZipOutputStream(
                     new BufferedOutputStream(new FileOutputStream(output)))) {
                 zipLegacyFolderChildren(
@@ -1507,7 +1759,8 @@ public class NoteNativePlugin extends CordovaPlugin {
                         zip,
                         fileCount,
                         totalBytes,
-                        0);
+                        0,
+                        operation);
             }
             JSONObject result = new JSONObject();
             result.put("cancelled", false);
@@ -1522,6 +1775,8 @@ public class NoteNativePlugin extends CordovaPlugin {
                 output.delete();
             }
             callbackContext.error("pickLegacyFolderZip failed: " + error.getMessage());
+        } finally {
+            if (operation != null) endOperation(operation);
         }
     }
 
@@ -1532,7 +1787,8 @@ public class NoteNativePlugin extends CordovaPlugin {
             ZipOutputStream zip,
             int[] fileCount,
             long[] totalBytes,
-            int depth) throws IOException {
+            int depth,
+            OperationState operation) throws IOException {
         if (depth > MAX_LEGACY_FOLDER_DEPTH) {
             throw new IOException("旧版文件夹层级过深");
         }
@@ -1547,6 +1803,7 @@ public class NoteNativePlugin extends CordovaPlugin {
         try (Cursor cursor = resolver.query(childrenUri, projection, null, null, null)) {
             if (cursor == null) throw new IOException("无法读取旧版文件夹");
             while (cursor.moveToNext()) {
+                checkOperationCancelled(operation);
                 String documentId = cursor.getString(0);
                 String displayName = cursor.getString(1);
                 String mime = cursor.getString(2);
@@ -1568,7 +1825,8 @@ public class NoteNativePlugin extends CordovaPlugin {
                             zip,
                             fileCount,
                             totalBytes,
-                            depth + 1);
+                            depth + 1,
+                            operation);
                 } else {
                     fileCount[0] += 1;
                     if (fileCount[0] > MAX_LEGACY_FOLDER_FILES) {
@@ -1584,11 +1842,13 @@ public class NoteNativePlugin extends CordovaPlugin {
                         byte[] buffer = new byte[COPY_BUFFER_SIZE];
                         int read;
                         while ((read = input.read(buffer)) != -1) {
+                            checkOperationCancelled(operation);
                             totalBytes[0] += read;
                             if (totalBytes[0] > MAX_LEGACY_FOLDER_BYTES) {
                                 throw new IOException("旧版文件夹过大");
                             }
                             zip.write(buffer, 0, read);
+                            markOperation(operation, totalBytes[0]);
                         }
                         zip.closeEntry();
                     }
@@ -1646,15 +1906,25 @@ public class NoteNativePlugin extends CordovaPlugin {
             final Uri targetUri = intent.getData();
             final File sourceFile = source;
             cordova.getThreadPool().execute(() -> {
+                OperationState operation = null;
                 try {
                     if (sourceFile == null) throw new IOException("源文件不存在");
+                    operation = beginOperation("正在写入备份文件", sourceFile.length(), false);
                     try (InputStream input =
                                  new BufferedInputStream(new FileInputStream(sourceFile));
                          OutputStream output = cordova.getActivity()
                                  .getContentResolver()
                                  .openOutputStream(targetUri)) {
                         if (output == null) throw new IOException("无法打开目标文件");
-                        copyStream(input, output);
+                        byte[] buffer = new byte[COPY_BUFFER_SIZE];
+                        long copied = 0;
+                        int read;
+                        while ((read = input.read(buffer)) != -1) {
+                            copied += read;
+                            output.write(buffer, 0, read);
+                            markOperation(operation, copied);
+                        }
+                        output.flush();
                     }
                     JSONObject result = new JSONObject();
                     result.put("cancelled", false);
@@ -1664,6 +1934,8 @@ public class NoteNativePlugin extends CordovaPlugin {
                     callback.success(result);
                 } catch (Exception error) {
                     callback.error("exportFile result failed: " + error.getMessage());
+                } finally {
+                    if (operation != null) endOperation(operation);
                 }
             });
             return;

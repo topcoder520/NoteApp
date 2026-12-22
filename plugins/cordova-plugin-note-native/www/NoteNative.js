@@ -16,6 +16,9 @@ var NoteNative = {
     biometricAuthenticate: function (options, success, error) {
         exec(success, error, 'NoteNative', 'biometricAuthenticate', [options || {}]);
     },
+    setSecureDisplay: function (options, success, error) {
+        exec(success, error, 'NoteNative', 'setSecureDisplay', [options || {}]);
+    },
     copyText: function (text, success, error) {
         exec(success, error, 'NoteNative', 'copyText', [text]);
     },
@@ -34,10 +37,13 @@ var NoteNative = {
     pickLegacyFolderZip: function (options, success, error) {
         exec(success, error, 'NoteNative', 'pickLegacyFolderZip', [options || {}]);
     },
-    copyContentUriToCache: function (options, success, error) {
-        exec(success, error, 'NoteNative', 'copyContentUriToCache', [options || {}]);
-    },
-    copyFileToDatabase: function (options, success, error) {
+copyContentUriToCache: function (options, success, error) {
+    exec(success, error, 'NoteNative', 'copyContentUriToCache', [options || {}]);
+},
+copyInternalBackupToCache: function (options, success, error) {
+    exec(success, error, 'NoteNative', 'copyInternalBackupToCache', [options || {}]);
+},
+copyFileToDatabase: function (options, success, error) {
         exec(success, error, 'NoteNative', 'copyFileToDatabase', [options || {}]);
     },
     exportFile: function (options, success, error) {
@@ -57,6 +63,12 @@ var NoteNative = {
     },
     extractLegacyFiles: function (options, success, error) {
         exec(success, error, 'NoteNative', 'extractLegacyFiles', [options || {}]);
+    },
+    getOperationProgress: function (success, error) {
+        exec(success, error, 'NoteNative', 'getOperationProgress', []);
+    },
+    cancelOperation: function (success, error) {
+        exec(success, error, 'NoteNative', 'cancelOperation', []);
     },
     composeLongImage: function (options, success, error) {
         exec(success, error, 'NoteNative', 'composeLongImage', [options || {}]);

@@ -20,6 +20,20 @@ export class WebBackupFiles {
     return keys.filter((name) => BACKUP_NAME_PATTERN.test(name));
   }
 
+  async listInternalBackupInfo() {
+    const names = await this.listInternalBackups();
+    const result = [];
+    for (const name of names) {
+      try {
+        const bytes = await loadBackupBytes(name);
+        result.push({ name, size: bytes?.byteLength || 0 });
+      } catch {
+        result.push({ name, size: 0 });
+      }
+    }
+    return result;
+  }
+
   async readInternalBackup(name) {
     assertBackupName(name);
     const bytes = await loadBackupBytes(name);

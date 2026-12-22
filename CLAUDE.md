@@ -52,14 +52,15 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 
 - 旧数据库准备与受限文件读取（`prepareLegacyDatabase`、`readFileBase64`、`importLegacyFile` 原生流式直写）
 - 旧 file 源 localStorage 读取（`readLegacyOriginStorage`，用于安全源切换后迁移 UI 状态）
-- 备份文件导出/导入（`exportFile`、`copyContentUriToCache`）及原生流式 ZIP 构建/提取（`buildBackupArchive`、`extractBackupMetadata`、`extractBackupResources`）
+- 备份文件导出/导入（`exportFile`、`copyContentUriToCache`、`copyInternalBackupToCache`）及原生流式 ZIP 构建/提取（`buildBackupArchive`、`extractBackupMetadata`、`extractBackupResources`）
+- 长任务进度/取消查询（`getOperationProgress`、`cancelOperation`）
 - 旧版 ZIP 导入的流式数据库/附件提取（`extractLegacyDatabase`、`extractLegacyFiles`）
 - 旧版数据库临时导入（`copyFileToDatabase`）
 - 长截图合成/PDF/媒体库保存（`composeLongImage`、`createPdfFromImages`、`saveFileToMediaStore`）
 - SAF 文件/文件夹选择（`pickFiles`、`pickLegacyFolderZip`）
 - HTTPS 下载（`downloadFile`）
 - 文件打开/分享（`openFile`、`shareFile`，通过 FileProvider 临时授权）
-- 生物识别（`isBiometricAvailable`、`biometricAuthenticate`）
+- 生物识别（`isBiometricAvailable`、`biometricAuthenticate`）与屏幕保护（`setSecureDisplay`，切换 `FLAG_SECURE`）
 - 剪贴板（`copyText`、`pasteText`、`clearClipboard`）
 
 `src/platform/cordova/cordovaMedia.js`、`src/platform/cordova/cordovaResourceStore.js` 和 `src/plugin/file.js` 封装这些能力；长截图逻辑在 `src/plugin/longScreenshot.js`。
@@ -74,12 +75,12 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 - 设置页新增“重试旧网页图片”：对旧远程图片走 HTTPS 下载（HTTP 源地址先尝试 HTTPS），本机 115 个占位元素补全 110 个，新增 38 个资源；剩余 3 个 URL 因 404/403/HTTPS 重定向失败。最终资源完整性审计 1068 行/1068 文件、无大小不一致。
 - 长截图/PDF（MediaStore + SAF 回退）已实现，旧截图和权限插件已移除；旧版应用 ZIP 和文件夹导入、资源 GC 调度、恢复后资源清理（含无数据行历史孤儿文件）均已实现。
 - 长截图导出支持分段渲染/合成/保存进度覆盖层，进度文案和插件行为有单元测试；压力场景耗时仍可后续优化。
-- 应用内 ZIP 备份/恢复已落地：`src/core/backup/`、`src/app/backupManager.js`、`src/app/backupScheduler.js`；Cordova 自动备份保留 7 份、24 小时检查，设置页支持手动导出/导入、自动备份恢复、旧版应用 ZIP/文件夹导入；普通备份恢复前会先创建回滚快照，并支持把 v1 表结构备份转换为当前 schema；已压缩 MIME 资源备份时不做二次 deflate。
+- 应用内 ZIP 备份/恢复已落地：`src/core/backup/`、`src/app/backupManager.js`、`src/app/backupScheduler.js`；Cordova 自动备份保留 7 份、24 小时检查，设置页支持手动导出/导入、自动备份恢复、旧版应用 ZIP/文件夹导入；普通备份恢复前会先创建回滚快照，并支持把 v1 表结构备份转换为当前 schema；已压缩 MIME 资源备份时不做二次 deflate。自动备份另有总容量上限（默认 4 GiB，可在设置页选择保留份数 1–7 和空间上限 2/4/8 GB 或“不限”），超额时清理最旧自动备份并始终保留最新一份；手动/旧版备份不受影响。
 - 启动后约 8 秒会调度资源 GC（24 小时一次、保留 24 小时、清理无引用资源行及其文件，并扫描无数据行的存储孤儿文件）；恢复/旧版导入后会清理旧数据库跟踪的资源文件，删除失败的资源行可在后续 GC 重试。
-- 应用锁在启动前先显示全屏门禁，验证失败/取消时保持锁屏并提供重试/退出；Cordova 后台停留超过 30 秒会在恢复时重新验证。API 37 模拟器已验证设备凭据/虚拟指纹启动解锁和后台 30 秒重入；真机验证与锁屏截屏/最近任务保护仍待验证。
+- 应用锁在启动前先显示全屏门禁，验证失败/取消时保持锁屏并提供重试/退出；Cordova 后台停留超过 30 秒会在恢复时重新验证。API 37 模拟器已验证设备凭据/虚拟指纹启动解锁和后台 30 秒重入；截屏与最近任务保护通过原生 `FLAG_SECURE` 实现，启动和设置开关联动，真机已验证防截屏、最近任务隐藏和开关切换；应用锁开启后的启动解锁/后台重入完整链路真机验证仍待补。
 - 已在 Android 10 真机（HUAWEI YAL-AL10）上用旧签名做了一次保留数据的 1.0.0→2.0.0 升级验证：`note` 表 892 条（858 条笔记 + 34 个知识库）、115 个分类保留，内部数据库迁移到 v2，旧内容转换最终全部完成；设备当前装着旧签名的可调试 2.0 测试版，正式发布前必须轮换密钥。
 - 真机升级暴露出旧附件 base64 迁移 OOM；已将桥接 base64 上限降到 16 MiB、为大文件回退路径加保护并新增测试，修复后应用在真机稳定运行且迁移完成；随后新增原生流式直写、资源登记与后台占位修复，已恢复 66.9/27.8/33.6/108.5 MB 旧附件，并修复 6 个 0 字节资源文件；该轮资源完整性审计 1030 行/1030 文件、无大小不一致。
-- 真机 1.2 GB 数据已通过原生流式 ZIP 备份/恢复验证：手动备份生成 1.265 GB/1070 个条目的 ZIP；从文件恢复和自动备份恢复均通过，恢复前会生成当前数据的自动回滚快照。恢复后 5 张表与备份逐行一致、1068 个资源文件与数据库路径/大小匹配；测试快照已清理。大备份进度/取消 UI 与 7 份自动备份（约 8.8 GB）的存储策略仍待做。
+- 真机 1.2 GB 数据已通过原生流式 ZIP 备份/恢复验证：手动备份生成 1.265 GB/1070 个条目的 ZIP；从文件恢复和自动备份恢复均通过，恢复前会生成当前数据的自动回滚快照。恢复后 5 张表与备份逐行一致、1068 个资源文件与数据库路径/大小匹配；测试快照已清理。备份/恢复进度层和可取消原生步骤已实现；自动备份复制现已改为原生流式复制并支持取消，旧版文件夹回退压缩也支持取消；最终数据库提交/清理和导出到系统选择器的写入仍无中途取消。自动备份保留份数与总容量上限策略已实现。
 - 旧版备份/文件夹导入已改为原生流式提取，并优先自动识别旧版 `externalDataDirectory`；1.14 GB ZIP 和约 1.0 GB 旧数据目录已在 Android 10 真机验证不再 OOM/触发容量上限。验证后已恢复当前数据。
 - 新建/编辑笔记页支持通过分类选择器把笔记放入知识库或知识库下的分类，未选择时保存为“未分类”。
 - 笔记删除已改为写 `DeletedAt` 的软删除，完成状态继续由 `State` 表示；设置页“已完成/回收站”可恢复或永久删除，软删除期间资源引用保留。
@@ -87,7 +88,7 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 - 已清理未使用的路由出口、全局组件和死删除逻辑，列表 key 使用业务 `Id`；架构文档 P0/P1/P2 状态表已同步，搜索 LIKE 模糊查询暂保留。
 - Cordova 安全源下使用 hash 路由，避免刷新 SPA 路径时 asset loader 找不到 `www/Setting`。
 - `npm run lint` 已清零；`.github/workflows/ci.yml` 在 push/PR 上运行 lint、单元/集成测试、E2E 和 Web 构建，并有独立的 Android Debug 构建 + `npm run verify:apk` job（远端尚未首次运行）。
-- 当前测试基线：单元/集成测试 87 个、浏览器 E2E 15 个。
+- 当前测试基线：单元/集成测试 96 个、浏览器 E2E 15 个。
 
 ## 构建钩子
 

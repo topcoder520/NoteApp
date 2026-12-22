@@ -125,6 +125,21 @@ export class CordovaBackupFiles {
     });
   }
 
+  async listInternalBackupInfo() {
+    const names = await this.listInternalBackups();
+    const result = [];
+    for (const name of names) {
+      try {
+        const entry = await getFileEntry(this.backupsRoot, name, false);
+        const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+        result.push({ name, size: Number(file?.size) || 0 });
+      } catch {
+        result.push({ name, size: 0 });
+      }
+    }
+    return result;
+  }
+
   async readInternalBackup(name) {
     assertBackupName(name);
     const entry = await getFileEntry(this.backupsRoot, name, false);
@@ -214,8 +229,20 @@ export class CordovaBackupFiles {
 
   async copyInternalBackupToCache(name) {
     assertBackupName(name);
-    const entry = await getFileEntry(this.backupsRoot, name, false);
     const cacheName = `restore-auto-${randomToken()}.zip`;
+    if (window.NoteNative?.copyInternalBackupToCache) {
+      try {
+        const result = await callNative('copyInternalBackupToCache', { name, cacheName });
+        return {
+          cacheName: result?.name || cacheName,
+          path: result?.path || `${this.cacheBase}${cacheName}`,
+        };
+      } catch (error) {
+        await this.removeCacheFile(cacheName).catch(() => {});
+        throw error;
+      }
+    }
+    const entry = await getFileEntry(this.backupsRoot, name, false);
     try {
       await new Promise((resolve, reject) => entry.copyTo(this.cacheRoot, cacheName, resolve, reject));
     } catch (error) {
