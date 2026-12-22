@@ -46,8 +46,9 @@ import { onActivated, ref, watch } from 'vue';
 import { showConfirmDialog } from 'vant';
 import { Toast } from '@/util/toast';
 import { useRouter } from 'vue-router';
-import { useStore } from 'vuex';
 import { useWindowSize } from '@vant/use';
+import { getServices } from '@/app/context.js';
+import { consumeNoteListDirty } from '@/app/listRefreshState.js';
 
 export default {
   name: 'NotesView',
@@ -76,7 +77,7 @@ export default {
   setup(props, context) {
 
     const router = useRouter();
-    const store = useStore();
+    const services = getServices();
     const Refresh = ref(false);
     const list = ref([]);
     const loading = ref(false);
@@ -119,7 +120,7 @@ export default {
         className:'task-finish-dialog',
         overlayClass:'task-finish-overlay',
       }).then(() => {
-        store.dispatch('updateNoteCompletion', { Id: willDelItemId, completed: true }).then((resolve, reject) => {
+        services.notes.setCompleted(willDelItemId, true).then((resolve) => {
           if (resolve.rowsAffected > 0) {
             for (let index = 0; index < list.value.length; index++) {
               const item = list.value[index];
@@ -134,8 +135,10 @@ export default {
             }
             //showNotify({ type: 'success', message: '已移出', position: 'bottom' });
           } else {
-            Toast.fail('移出失败：' + reject);
+            Toast.fail('移出失败');
           }
+        }).catch((error) => {
+          Toast.fail('移出失败：' + (error?.message || error));
         });
       }).catch(() => {
         // on cancel
@@ -145,10 +148,7 @@ export default {
     const topItem = (Id, Sort) => {
       if (Sort > 1) {
         //取消置顶
-        store.dispatch('updateNoteSort', {
-          Id: Id,
-          Sort: 1
-        }).then((resolve) => {
+        services.notes.setPinned(Id, false, 1).then((resolve) => {
           if (resolve.rowsAffected > 0) {
             initPageIndex = 1;
             list.value = [];
@@ -163,10 +163,7 @@ export default {
         });
       } else {
         //置顶
-        store.dispatch('updateNoteSort', {
-          Id: Id,
-          Sort: Date.now()
-        }).then((resolve) => {
+        services.notes.setPinned(Id, true, Date.now()).then((resolve) => {
           if (resolve.rowsAffected > 0) {
             initPageIndex = 1;
             list.value = [];
@@ -188,10 +185,7 @@ export default {
         className:'task-finish-dialog',
         overlayClass:'task-finish-overlay',
       }).then(() => {
-        store.dispatch('updateNoteCompletion', {
-          Id: Id,
-          completed: false
-        }).then((resolve) => {
+        services.notes.setCompleted(Id, false).then((resolve) => {
           if (resolve.rowsAffected > 0) {
             for (let index = 0; index < list.value.length; index++) {
               const item = list.value[index];
@@ -232,10 +226,7 @@ export default {
     onActivated(() => {
       Lazyload.value = false;
 
-      const RefreshListState = store.state.RefreshListState;
-      console.log('store.state.RefreshListState:' + RefreshListState, typeof RefreshListState);
-      if (RefreshListState) {
-        store.commit('setRefreshListState', false);
+      if (consumeNoteListDirty()) {
         list.value = [];
         initPageIndex = 1;
         console.log('getNoteListByPage2');
@@ -266,11 +257,39 @@ export default {
       finished.value = false;
       let Keywords = props.QueryItem.Keywords;
       console.log(pageIndex + ', ' + pageSize + ', ' + props.Date.Year + ', ' + props.Date.Month + ', ' + props.Date.Day + ', ' + Keywords);
-      store.dispatch('getNoteListByPage', { pageIndex: pageIndex, pageSize: pageSize, Year: props.Date.Year, Month: props.Date.Month, Day: props.Date.Day, State: (props.IsAll ? 0 : 1), Sort: props.IsAll, kw: Keywords, ParentId: props.QueryItem.ParentId, note_category_Id: props.QueryItem.note_category_Id }).then((resolve) => {
-        var listData = resolve;
+      services.notes.listNotes({
+        status: props.IsAll ? 'all' : 'active',
+        knowledgeBaseId: Number(props.QueryItem.ParentId) > 0 ? Number(props.QueryItem.ParentId) : null,
+        categoryId: Number(props.QueryItem.note_category_Id) >= 0 ? Number(props.QueryItem.note_category_Id) : null,
+        date: {
+          year: Number(props.Date.Year),
+          month: Number(props.Date.Month),
+          day: Number(props.Date.Day),
+        },
+        keyword: Keywords,
+        sort: props.IsAll ? 'recent' : 'default',
+        page: pageIndex,
+        pageSize,
+      }).then((listData) => {
         console.log('getNoteListByPage=>' + JSON.stringify(listData));
         for (let i = 0; i < listData.length; i++) {
-          list.value.push(listData[i]);
+          const note = listData[i];
+          list.value.push({
+            Id: note.id,
+            ParentId: note.parentId,
+            SType: note.type,
+            Title: note.title,
+            Category: note.categoryPath,
+            note_category_Id: note.categoryId,
+            CreateTime: note.createTime,
+            State: note.state,
+            Year: note.year,
+            Month: note.month,
+            Day: note.day,
+            Sort: note.sort,
+            Timestamp: note.timestamp,
+            ContentVersion: note.contentVersion,
+          });
         }
         // 加载状态结束
         loading.value = false;
@@ -279,6 +298,9 @@ export default {
         if (listData.length == 0) {
           finished.value = true;
         }
+      }).catch((error) => {
+        loading.value = false;
+        Toast.fail('加载笔记失败：' + (error?.message || error));
       });
     };
 

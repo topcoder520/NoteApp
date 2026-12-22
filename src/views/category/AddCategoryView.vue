@@ -36,14 +36,15 @@
 import { Toast } from '@/util/toast';
 import { ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { useStore } from 'vuex';
 import { getNowDateString } from '@/util/date';
 import { showConfirmDialog, showNotify } from 'vant';
+import { markNoteListDirty } from '@/app/listRefreshState.js';
+import { getServices } from '@/app/context.js';
 
 export default {
     name: 'AddCategoryView',
     setup() {
-        const store = useStore()
+        const services = getServices();
         const route = useRoute();
 
         //
@@ -60,7 +61,7 @@ export default {
         const onClickLeft = () => {
             history.back();
         };
-        const onClickRight = () => {
+        const onClickRight = async () => {
             if (title.value.trim().length == 0) {
                 if (content.value.trim().length == 0) {
                     Toast.fail('请输入内容');
@@ -69,73 +70,44 @@ export default {
                     title.value = cutTitle(content.value);
                 }
             }
-            if (Id.value > 0) {
-                store.dispatch('updateKnowledgeBase', {
-                    Id: Id.value,
-                    Title: title.value,
-                    Category: '',
-                    Content: content.value,
-                    ParentId: ParentId.value,
-                    note_category_Id: note_category_Id.value,
-                }).then((resolve) => {
+            try {
+                if (Id.value > 0) {
+                    const resolve = await services.knowledgeBases.updateKnowledgeBase(Id.value, {
+                        title: title.value,
+                        content: content.value,
+                    });
                     if (resolve.rowsAffected > 0) {
                         Toast('保存成功');
-                        store.commit('setRefreshListState', true);
+                        markNoteListDirty();
                         setTimeout(() => {
                             history.back();
                         }, 300);
                     }
-                }).catch((reject) => {
-                    Toast.fail('保存失败：' + reject);
-                });
-            } else {
-                const nowdate = new Date();
-                const y = nowdate.getFullYear();
-                const m = nowdate.getMonth() + 1;
-                const d = nowdate.getDate();
+                } else {
+                    const nowdate = new Date();
+                    const y = nowdate.getFullYear();
+                    const m = nowdate.getMonth() + 1;
+                    const d = nowdate.getDate();
 
-                store.dispatch('addCyNote', {
-                    Id: Id.value,
-                    Title: title.value,
-                    SType: 1,
-                    Content: content.value,
-                    CreateTime: createTime.value,
-                    Year: y,
-                    Month: m,
-                    Day: d,
-                    timestamp: Date.now(),
-                    ParentId: ParentId.value,
-                    note_category_Id: note_category_Id.value,
-                }).then((resolve) => {
+                    const resolve = await services.knowledgeBases.createKnowledgeBase({
+                        title: title.value,
+                        content: content.value,
+                        categories: list.value.map((item) => ({ name: item.tname })),
+                        createTime: createTime.value,
+                        year: y,
+                        month: m,
+                        day: d,
+                        timestamp: Date.now(),
+                    });
                     console.log(JSON.stringify(resolve));
-                    if (resolve.rowsAffected > 0) {
-                        var insertId = resolve.insertId;
-                        store.commit('setRefreshListState', true);
-                        if (list.value.length > 0) {
-                            for (let i = 0; i < list.value.length; i++) {
-                                const item = list.value[i];
-                                store.dispatch('addCategory', {
-                                    CName: item.tname,
-                                    note_Id: insertId,
-                                    Des: "",
-                                }).then((resolve) => {
-                                    console.log(JSON.stringify(resolve));
-                                    if (resolve.rowsAffected > 0) {
-                                        console.log('分类添加成功');
-                                    }
-                                }).catch((reject) => {
-                                    Toast.fail('添加失败：' + reject);
-                                });
-                            }
-                        }
-                        Toast('创建成功');
-                        setTimeout(() => {
-                            history.back();
-                        }, 300);
-                    }
-                }).catch((reject) => {
-                    Toast.fail('添加失败：' + reject);
-                });
+                    markNoteListDirty();
+                    Toast('创建成功');
+                    setTimeout(() => {
+                        history.back();
+                    }, 300);
+                }
+            } catch (error) {
+                Toast.fail('保存失败：' + (error?.message || error));
             }
         };
 
@@ -146,24 +118,20 @@ export default {
         const content = ref('');
         const createTime = ref(getNowDateString());
         const PageTitle = ref('创建知识库');
-        const ParentId = ref(0);
-        const note_category_Id = ref(0);
         const totalNotes = ref(0);
 
         console.log('Id.value', Id.value);
         if (Id.value && Id.value > 0) {
             PageTitle.value = '编辑知识库';
-            store.dispatch('getNoteById', Id.value).then((resolve) => {
-                const data = resolve;
-                title.value = data.Title;
-                content.value = data.Content;
-                createTime.value = data.CreateTime;
-                ParentId.value = data.ParentId;
-                note_category_Id.value = data.note_category_Id;
-                totalNotes.value = data.totalNotes;
-            }).catch((reject) => {
-                console.log('查询笔记失败：' + reject);
-                Toast.fail('查询笔记失败：' + reject);
+            services.knowledgeBases.getKnowledgeBase(Id.value).then((data) => {
+                if (!data) throw new Error('知识库不存在');
+                title.value = data.title;
+                content.value = data.content;
+                createTime.value = data.createTime;
+                totalNotes.value = data.totalNotes ?? 0;
+            }).catch((error) => {
+                console.log('查询知识库失败：' + error);
+                Toast.fail('查询知识库失败：' + (error?.message || error));
             });
         }
 
@@ -171,15 +139,15 @@ export default {
 
         const onLoad = () => {
             list.value.length = 0;
-            store.dispatch('getCategoryList', { CyNoteId: Id.value }).then((resolve) => {
-                var listData = resolve;
+            services.categories.listByKnowledgeBase(Id.value).then((listData) => {
                 console.log('getCategoryList=>' + JSON.stringify(listData));
                 for (let i = 0; i < listData.length; i++) {
+                    const item = listData[i];
                     list.value.push({
-                        Id: listData[i].Id,
-                        name: listData[i].CName + '(' + listData[i].TotalNoteNum + ')',
-                        tname: listData[i].CName,
-                        TotalNoteNum: listData[i].TotalNoteNum
+                        Id: item.id,
+                        name: item.name + '(' + item.totalNotes + ')',
+                        tname: item.name,
+                        TotalNoteNum: item.totalNotes
                     });
                 }
             });
@@ -194,11 +162,9 @@ export default {
             } else {
                 if (Id.value > 0) {
                     if (categoryId.value > 0) {
-                        store.dispatch('updateCategory', {
-                            Id: categoryId.value,
-                            CName: categoryName.value,
-                            note_Id: Id.value,
-                            Des: "",
+                        services.categories.updateCategory(categoryId.value, {
+                            name: categoryName.value,
+                            description: '',
                         }).then((resolve) => {
                             if (resolve.rowsAffected > 0) {
                                 for (let i = 0; i < list.value.length; i++) {
@@ -211,21 +177,17 @@ export default {
                                 }
                             }
                         }).catch((reject) => {
-                            Toast.fail('保存失败：' + reject);
+                            Toast.fail('保存失败：' + (reject?.message || reject));
                         });
                     } else {
-                        store.dispatch('addCategory', {
-                            CName: categoryName.value,
-                            note_Id: Id.value,
-                            Des: "",
-                        }).then((resolve) => {
-                            console.log(JSON.stringify(resolve));
-                            if (resolve.rowsAffected > 0) {
-                                categoryId.value = resolve.insertId;
-                                list.value.push({ name: categoryName.value + '(0)', tname: categoryName.value, Id: resolve.insertId,TotalNoteNum:0 });
-                            }
+                        services.categories.createCategory(Id.value, {
+                            name: categoryName.value,
+                            description: '',
+                        }).then((insertId) => {
+                            categoryId.value = insertId;
+                            list.value.push({ name: categoryName.value + '(0)', tname: categoryName.value, Id: insertId,TotalNoteNum:0 });
                         }).catch((reject) => {
-                            Toast.fail('添加失败：' + reject);
+                            Toast.fail('添加失败：' + (reject?.message || reject));
                         });
                     }
                 } else {
@@ -266,7 +228,7 @@ export default {
                     return;
                 }
                 if (cyId > 0) {
-                    store.dispatch('delCategory', { Id: cyId, real: 0 }).then((resolve, reject) => {
+                    services.categories.deleteCategory(cyId).then((resolve) => {
                         if (resolve.rowsAffected > 0) {
                             for (let i = 0; i < list.value.length; i++) {
                                 const item = list.value[i];
@@ -277,8 +239,10 @@ export default {
                             }
                             showNotify({ type: 'success', message: '已删除', position: 'bottom' });
                         } else {
-                            Toast.fail('移出失败：' + reject);
+                            Toast.fail('移出失败');
                         }
+                    }).catch((error) => {
+                        Toast.fail('删除失败：' + (error?.message || error));
                     });
                 } else {
                     list.value.splice(index, 1);
@@ -298,17 +262,19 @@ export default {
                     Toast.fail('知识库有数据不能删除!');
                     return;
                 }
-                store.dispatch('delNote', { Id: Id.value, real: 0 }).then((resolve, reject) => {
+                services.knowledgeBases.deleteKnowledgeBase(Id.value).then((resolve) => {
                     if (resolve.rowsAffected > 0) {
-                        store.commit('setRefreshListState', true);
+                        markNoteListDirty();
                         if (!back.value || back.value == 0) {
                             history.back();
                         } else {
                             history.go(-2);
                         }
                     } else {
-                        Toast.fail('删除失败：' + reject);
+                        Toast.fail('删除失败');
                     }
+                }).catch((error) => {
+                    Toast.fail('删除失败：' + (error?.message || error));
                 });
             }).catch(() => {
                 // on cancel

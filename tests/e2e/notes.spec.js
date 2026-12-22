@@ -110,24 +110,25 @@ test('assigns a new note to a knowledge base category', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.list-title')).toContainText('待完成列表', { timeout: 20_000 });
   const location = await page.evaluate(async () => {
-    const store = document.querySelector('#app').__vue_app__.config.globalProperties.$store;
-    const knowledgeBase = await store.dispatch('addCyNote', {
-      Title: 'E2E 分类知识库',
-      Content: '分类选择测试',
-      CreateTime: '2026年12月21日 10:30',
-      Year: 2026,
-      Month: 12,
-      Day: 21,
+    const { getServices } = await import('/src/app/context.js');
+    const services = getServices();
+    const knowledgeBase = await services.knowledgeBases.createKnowledgeBase({
+      title: 'E2E 分类知识库',
+      content: '分类选择测试',
+      categories: [],
+      createTime: '2026年12月21日 10:30',
+      year: 2026,
+      month: 12,
+      day: 21,
       timestamp: Date.now(),
     });
-    const category = await store.dispatch('addCategory', {
-      note_Id: knowledgeBase.insertId,
-      CName: '分类甲',
-      Des: '',
+    const categoryId = await services.categories.createCategory(knowledgeBase.id, {
+      name: '分类甲',
+      description: '',
     });
     return {
-      parentId: knowledgeBase.insertId,
-      categoryId: category.insertId,
+      parentId: knowledgeBase.id,
+      categoryId,
     };
   });
 
@@ -148,12 +149,17 @@ test('assigns a new note to a knowledge base category', async ({ page }) => {
   await expect(page).toHaveURL(/\/$/);
 
   const saved = await page.evaluate(async (parentId) => {
-    const store = document.querySelector('#app').__vue_app__.config.globalProperties.$store;
-    const rows = await store.dispatch('getNoteListByParentId', { ParentId: parentId });
+    const { getServices } = await import('/src/app/context.js');
+    const rows = await getServices().notes.listNotes({
+      status: 'all',
+      knowledgeBaseId: parentId,
+      sort: 'category',
+      all: true,
+    });
     return rows.map((row) => ({
-      title: row.Title,
-      parentId: row.ParentId,
-      categoryId: row.note_category_Id,
+      title: row.title,
+      parentId: row.parentId,
+      categoryId: row.categoryId,
     }));
   }, location.parentId);
 

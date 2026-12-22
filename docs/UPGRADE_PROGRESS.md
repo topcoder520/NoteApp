@@ -974,8 +974,7 @@
   - 数据保持 note 893、resource 1066、note_resource 1259，app_setting 7 行。
 - 测试：单元/集成测试 106 个通过；浏览器 E2E 15 个通过（搜索分页用例覆盖 SearchView 的查询路径）；
   JS lint 0；16 KB 静态校验通过。
-- 尚未迁移的 Vue 门面页面：AddCategoryView、CategoryDetailView、CategoryView、
-  AddNoteEditorView、NotesView、ViewNoteView。
+- 页面迁移完成：`src/views` 中已没有 Vuex 使用。
 
 ### 超长笔记阅读渲染优化与粘贴 Worker 评估（2026-12-22）
 
@@ -1017,21 +1016,154 @@
 - 测试：单元/集成测试 108 个通过（新增 1 个分段高度测试）；浏览器 E2E 15 个通过；
   JS lint 0；16 KB 静态校验通过。
 
+### 当前验收范围确认（2026-12-22）
+
+- 负责人确认：当前只要求 Android 10 真机验证；Android 7–9 / 11–16 设备矩阵以及 Android 7–9 SAF
+  回退真机验证暂缓，后续再验证。
+- 负责人确认：当前测试构建继续使用现有测试签名，不进行正式密钥轮换；Git 历史清理由人工处理。
+  正式发布前仍需按 `docs/RELEASE.md` 执行新密钥和发布检查。
+
+### 知识库详情页迁移与展开状态加载顺序（2026-12-22）
+
+- 实现：
+  - `CategoryDetailView` 不再使用 Vuex：分类列表改用 `services.categories.listByKnowledgeBase`，
+    知识库内笔记改用 `services.notes.listNotes({ status: 'all', knowledgeBaseId, sort: 'category', all: true })`，
+    知识库标题/内容改用 `services.knowledgeBases.getKnowledgeBase`，移动笔记改用 `services.notes.moveNote`；
+  - 删除已无引用的 `updateNoteCategory` Vuex action；
+  - 修复迁移中发现的初始化问题：`treeData` 先于持久化展开状态渲染时，Ant Tree 会触发折叠事件并
+    删除已保存的展开键；现在先等待 `expandedKeysReady` 再设置 `treeData`。
+- 真机验证（Android 10）：
+  - `CategoryDetail?CyId=7`：13 个分类父节点、3 个展开分类（病情/待处理/病症及解决方法）、
+    32 个可见子笔记；重进页面后保持，且无 pageerror；
+  - 首次迁移验证时发现初始化过程删除了 Id=7 的 3 个展开键，并改动了账户管理（Id=35）的展开键；
+    修复加载顺序后已通过界面恢复，重新进入仍保持；最终 36 个展开键与迁移前一致，
+    笔记/资源数据未受影响（note 893、resource 1066、note_resource 1259）；
+  - `boot` E2E 的知识库详情用例新增校验：创建的分类“分类甲/分类乙”出现在树中。
+- 测试：单元/集成测试 108 个通过；浏览器 E2E 15 个通过；JS lint 0；16 KB 静态校验通过。
+
+### 笔记列表、分类列表与新建编辑页迁移（2026-12-22）
+
+- 新增 `src/app/listRefreshState.js`：`markNoteListDirty()` / `consumeNoteListDirty()` 取代
+  Vuex `RefreshListState` 跨页刷新标志；AddNoteEditorView、AddCategoryView、ViewNoteView 改为 mark，
+  NotesView/CategoryView 在激活时 consume。
+- NotesView：
+  - 分页查询改用 `services.notes.listNotes`，保持原来的状态/知识库/分类/日期/关键词/排序/分页条件，
+    并把服务结果映射回现有模板字段；
+  - 完成状态改用 `services.notes.setCompleted`，置顶/取消置顶改用 `services.notes.setPinned`。
+- CategoryView：
+  - 知识库分页改用 `services.knowledgeBases.listKnowledgeBases`；常用切换改用
+    `services.knowledgeBases.setFavorite`；列表项字段由服务结果映射。
+- AddNoteEditorView 删除 Vuex 依赖，保存后调用 `markNoteListDirty()`；已完全迁移。
+- Vuex `RefreshListState` state 与 `setRefreshListState` mutation 已删除；`src/store/mutations.js`
+  随之删除（store 只剩过渡 actions/state，供最后两个页面和测试使用）。
+- 真机验证（Android 10）：
+  - 首页笔记列表 20 行、首条“学习销售”；分类列表 20 行、首条“学英语”；
+    无 pageerror 或异常日志；
+  - 数据未变化（note 893、resource 1066、note_resource 1259）。
+- 测试：单元/集成测试 109 个通过（新增 1 个刷新状态测试）；浏览器 E2E 15 个通过
+  （覆盖新建笔记保存后列表刷新、搜索分页和知识库分类）；JS lint 0；16 KB 静态校验通过。
+
+### 最后两个页面迁移：知识库编辑与笔记查看（2026-12-22）
+
+- AddCategoryView 删除 Vuex：
+  - 知识库读取/保存/创建改用 `knowledgeBases.getKnowledgeBase` / `updateKnowledgeBase` /
+    `createKnowledgeBase`；新建时把分类列表一次性传给 `createKnowledgeBase`；
+  - 分类列表改用 `categories.listByKnowledgeBase`，分类更新/新增/删除改用
+    `categories.updateCategory` / `createCategory` / `deleteCategory`；
+  - 知识库删除改用 `knowledgeBases.deleteKnowledgeBase`。
+- ViewNoteView 删除 Vuex：
+  - 笔记读取改用 `notes.getNote`，旧笔记按需转换后重新读取；读取/保存失败通过 catch 报错；
+  - 笔记删除改用 `notes.deleteNote`（沿用原软删除语义）；
+  - 笔记侧栏列表改用 `notes.listNotes({ status: 'all', categoryId, sort: 'manual', all: true })`；
+  - 侧栏上移/下移改用 `notes.setTimestamp`；
+  - `applyNoteData` 改读新服务返回的 camelCase 字段。
+- 页面迁移结果：`src/views` 中已没有 `useStore`、`store.dispatch`、`store.commit` 或
+  `store.state` 使用；Vuex store 仅作为 E2E 数据准备兼容门面保留。
+- 真机验证（Android 10）：
+  - `AddCategory?Id=7` 显示标题“寻医整理-父亲”、10 字描述和 13 个分类，无 pageerror；
+  - `ViewNote?Id=555` 显示“明天下午3点面试”正文（阅读器文本 190 字符），左侧目录弹出并显示 2 行，
+    无 pageerror；
+  - 数据未变化：note 893、resource 1066、note_resource 1259。
+- 测试：单元/集成测试 109 个通过；浏览器 E2E 15 个通过；JS lint 0；16 KB 静态校验通过。
+
+### Vuex 移除与 E2E 兼容迁移（2026-12-22）
+
+- 删除 `src/store/`（`index.js`、`actions.js`、`state.js`），`src/main.js` 不再引入或注册 Vuex；
+  `package.json` 与 `package-lock.json` 中移除 `vuex` 依赖；
+- E2E 测试不再通过 `$store` 准备数据：archive、boot、notes、search 四个用例在
+  `page.evaluate` 内动态导入 `/src/app/context.js`，直接调用 `notes.createNote`、`setCompleted`、
+  `deleteNote`、`getNote`、`listNotes`、`knowledgeBases.createKnowledgeBase` /
+  `getKnowledgeBase`、`categories.createCategory` 等服务；
+- 仓库源码和测试中已无 `vuex`、`useStore`、`$store` 或 `src/store` 引用；
+- 真机验证（Android 10）：安装无 Vuex 的新 APK 后，应用实例中 `$store` 不存在；首页列表 20 行、
+  分类列表 20 行、搜索页可见、笔记 555 正常打开，均无 pageerror；
+- 测试：单元/集成测试 109 个通过；浏览器 E2E 15 个通过（数据准备已全部改走新服务）；
+  JS lint 0；16 KB 静态校验通过。
+
+### 超长笔记导出保护与文本导出（2026-12-22）
+
+- 问题：笔记 Id=1001「5 考研—乱序」宽 327px、内容高 422,740px，原流程需要渲染 177 段，
+  UI 长时间停在低进度；超长内容不应再走逐段 html2canvas。
+- 保护：
+  - `MAX_LONG_SCREENSHOT_SEGMENTS = 80`；超过上限时在开始渲染前抛出
+    `LongScreenshotTooLongError`（`code: SCREENSHOT_TOO_LONG`、`segmentCount`），进度层立刻关闭；
+  - 图片缩放不足以保持清晰的错误现在提示使用“导出文本”或分段导出，不再误导用户回到同样很慢的 PDF；
+  - 备注菜单“导出长截图”改为“导出内容”，子菜单为“保存为长图 / 导出 PDF / 导出文本”；
+  - 图片/PDF 判定为过长时弹确认框显示预计段数，并可直接确认“导出文本”。
+- 文本导出：
+  - 新增 `src/app/noteTextExport.js`：保留段落换行、任务勾选、图片占位和表格单元格，写 UTF-8 BOM
+    文本文件，经缓存文件 + `saveFileToDownloads` 保存到 Download/NoteApp（Android 10+ MediaStore，
+    旧版本沿用 SAF 回退），随后清理缓存。
+- 真机验证（Android 10）：
+  - 打开 Id=1001 笔记：读取尺寸 327×422,740，点击“导出内容 → 导出 PDF”后立即显示
+    “预计需要 177 段，超过上限 80 段…是否改为导出文本？”；确认期间进度层未显示，无 pageerror；
+  - 确认“导出文本”后生成 `Download/NoteApp/5_考研—乱序-20261222-230024886.txt`
+    （526,484 字节，9,602 行），首尾词汇行完整；测试导出文件已删除，原有文件未改动。
+- 测试：单元/集成测试 112 个通过（新增 2 个文本导出测试、1 个超长截断测试）；浏览器 E2E 15 个通过；
+  JS lint 0；16 KB 静态校验通过。
+
+### 图片密集型笔记长截图优化与真实速度修复（2026-12-22）
+
+- 初始优化（保留）：笔记「3号线」只有约 1.2 KB 文本，但包含 10 张 2.79–4.69 MB 的 JPEG，
+  宽 320px、高约 5,800 CSS px；笔记「2号线」包含 15 张 2.2–5.7 MB 的 JPEG。
+  - 阅读器图片使用 `loading="lazy"`，原流程准备阶段最多固定等 3 秒，随后 html2canvas
+    在每段又按原始 3–5 MB 图片加载/解码；准备阶段把懒加载图片临时设为 `eager` 并等待就绪；
+  - 新增 `createImageReplacements`：截图前把每张图片只解码一次，缩放到“显示尺寸 × 截图 scale”
+    的 WebP（质量 0.9），通过 html2canvas 的 `onclone` 替换克隆文档中的图片 `src` 并移除
+    `srcset` / `loading`；原阅读 DOM 的图片地址和内容不变，失败或已足够小的图片保留原图；
+  - 保留每段 2400 CSS px 上限、80 段总上限和图片 16M 像素上限。
+- 关键发现：**此前 3.94/4.15 秒等“真机耗时”是在 Playwright `waitForFunction` 持续轮询页面期间测得的，
+  不能代表普通使用。** 自动化轮询本身持续请求了动画帧，意外让 WebView 的图片解码/Canvas 渲染保持高速；
+  - 用 ADB 真实触摸输入、不向页面轮询时，同一「2号线」笔记（4 段）导出耗时约 32–58 秒；
+    用户 23:32 的导出（文件名 23:32:45.532、MediaStore date_added 23:33:43）约 57.5 秒；
+  - 保持 Playwright 连接但不发页面请求时仍约 44–46 秒；持续 `page.waitForFunction(..., { polling: 'raf' })`
+    轮询时才约 6.4 秒；只注入持续 `requestAnimationFrame` 循环（不改 DOM）、断开 CDP 后用 ADB 导出，
+    立即恢复到约 4.74 秒，确认原因是缺少持续帧请求时 WebView 降低了渲染调度优先级。
+- 修复：`exportLongScreenshot` 开始时调用 `startFrameKeepAlive`（只持续请求动画帧），
+  在 `finally` 停止；对单元测试的同步 rAF stub 做了防递归保护。截图成功后循环会停止。
+- 最终真机验证（Android 10，安装新包并 force-stop 冷启动；CDP 仅用于打开笔记后立即关闭，
+  整个导出过程只用 ADB 输入和 MediaStore 查询，不连接 CDP、不轮询页面）：
+  - 「2号线」15 张照片、4 段：从 ADB 点击「保存为长图」到新相册记录出现约 **6.37 秒**；
+    输出 640×17504 JPEG（2,761,442 字节），无 pageerror；
+  - 同一真实流程修复前为 32–58 秒；新增的 0.5 秒轮询仅用于检测文件出现，不影响上述结论。
+  - 本轮测试生成的 8 个相册文件已清理；用户的 `2号线-20261222-233245532.jpg` 等原始文件未改动。
+- 测试：单元/集成测试 112 个通过；浏览器 E2E 15 个通过；JS lint 0；16 KB 静态校验通过。
+
 ## 尚未完成（后续轮次继续）
 
-- **Phase 2 剩余**：远程旧网页图片重试 UI 与本地旧文件后台修复已落地（剩余 3 个远程 URL 失败、7 个本地源文件缺失）。settings/backup 平台驱动已落地；页面从过渡 Vuex 门面迁到新服务/composable（日历、设置、搜索页自身已迁移；首页/笔记列表/笔记查看编辑/知识库管理等其余页面仍在使用旧门面，搜索页中的 NotesView 仍为旧门面）；`openFingerprint` 和知识库目录展开状态均已迁入数据库，当前运行期 UI 不再读写 localStorage（localStorage 仅在启动旧来源域数据迁移时使用）。旧 DB 复制、笔记正文/资源内容迁移已完成；资源 GC 调度已完成；知识库描述编辑/展示已实现并通过 E2E。
+- **Phase 2 剩余**：远程旧网页图片重试 UI 与本地旧文件后台修复已落地（剩余 3 个远程 URL 失败、7 个本地源文件缺失）。settings/backup 平台驱动已落地；所有页面已从过渡 Vuex 门面迁到新服务/composable，Vuex 依赖与 `src/store` 已删除，E2E 数据准备已改用新服务；`openFingerprint` 和知识库目录展开状态均已迁入数据库，当前运行期 UI 不再读写 localStorage（localStorage 仅在启动旧来源域数据迁移时使用）。旧 DB 复制、笔记正文/资源内容迁移已完成；资源 GC 调度已完成；知识库描述编辑/展示已实现并通过 E2E。
 - **Phase 3 剩余**：无功能性剩余。Worker 粘贴清洗经评估不实施：500 KB Word 风格文本粘贴用例不含图片/文件，`handleEditorPaste` 直接返回、由 ProseMirror 在主线程解析，336 ms 基准不是 DOMPurify 清洗耗时；DOMPurify 依赖 DOM，Worker 无法直接运行，替换清洗库也不能移除 ProseMirror 的主线程成本。安全源切换后的旧内容兼容性审计已完成（除已知不可恢复素材外，所有资源引用可解析）；新阅读器附件打开/分享/保存、应用锁启动解锁/后台重入及截屏/最近任务保护均已完成。
 - **Phase 4 剩余**：最终数据库提交/清理保持不可中途取消（避免事务和数据不一致）。性能基准已补充（1.26 GB 手动备份构建约 10.6 秒；原有 500 KB 粘贴和长截图基线保留）。原生流式 ZIP 备份/恢复、旧版 ZIP/文件夹导入、恢复前回滚快照、跨 schema 备份兼容、备份压缩策略、恢复后资源清理、资源 GC 调度、SAF 目标目录、自动检查、设置页 UI、自动备份保留份数/容量上限策略、自动备份复制、旧版文件夹回退压缩、导出写入和主要原生耗时的进度/取消已完成。
-- **Phase 5 剩余**：长图/PDF 与自适应分段优化已实现；阅读器已改为 DOMPurify 直接输出 `DocumentFragment` 单次挂载，超长笔记 Id=1002 真机从路由到内容就绪约 1.94 秒；长截图真机分段 10→5，耗时 5.69→3.43 秒；仅剩 Android 7–9 SAF 回退真机验证待补（缺少对应系统镜像/设备）。进度提示已补齐。
+- **Phase 5**：长图/PDF 与自适应分段优化已实现；阅读器已改为 DOMPurify 直接输出 `DocumentFragment` 单次挂载，超长笔记 Id=1002 真机从路由到内容就绪约 1.94 秒；长截图分段 10→5（旧耗时 5.69→3.43 秒为自动化轮询下采集，真实使用性能见上文帧保持修复）。Android 7–9 SAF 回退真机验证按当前范围暂缓。进度提示已补齐。
 - **Phase 6**：首页/搜索/分类/日历/设置页面重构，返回键、知识点树，修复 P0/P1/P2 残留项。新建/编辑笔记的分类选择器、软删除数据语义、已完成/回收站视图、搜索分页验证、TabBar 路由 meta 和 P2 收尾已补齐。
-- **Phase 7**：签名脚本已改为环境变量并移除仓库内密钥，CI 与 lint 基线已建立，临时密钥的 Release APK/AAB 构建与校验已通过，Android 10 真机 1.0.0→2.0.0 升级已完成；仍需轮换真实 key/清理 Git 历史、Android 7–9/11–16 设备矩阵和其余安装升级回归；架构问题清单状态已同步，历史章节保留升级前背景。
+- **Phase 7**：签名脚本已改为环境变量并移除仓库内密钥，CI 与 lint 基线已建立，临时密钥的 Release APK/AAB 构建与校验已通过，Android 10 真机 1.0.0→2.0.0 升级已完成。当前测试阶段继续使用现有测试签名、不轮换；Git 历史清理由人工处理；Android 7–9/11–16 设备矩阵与其余安装升级回归按当前范围暂缓。架构问题清单状态已同步，历史章节保留升级前背景。
 
 ## 当前已知风险/注意点
 
-- 主要笔记编辑/阅读页面已接入新数据层，旧笔记编辑页已移除；日历、设置、搜索页自身已迁移到新数据层；首页、笔记列表、笔记查看/编辑和知识库管理等其余页面仍使用旧 Vuex 门面。当前仍不可发布。
+- 主要笔记编辑/阅读页面已接入新数据层，旧笔记编辑页已移除；所有页面已迁移到新数据层，`src/views` 中不再使用 Vuex。Vuex 依赖与 `src/store` 已删除，E2E 数据准备也改用新服务。当前仍不可发布。
 - `npm run lint` 已清零；CI 会在 push/PR 上运行 lint、单元/集成测试、E2E 和 Web 构建，并在独立 Android job 构建 Debug APK、执行 16 KB 静态校验和 Android lint error 检查（远端首次运行结果待确认）。
 - 浏览器开发 adapter 已接入，仅用于开发/测试；生产运行仍必须通过 Cordova SQLite 插件。
-- `src/store/actions.js`、旧页面和旧 Vuex 状态仍是过渡代码，后续改页面时逐个替换。
+- `src/store`、Vuex 注册和 `vuex` 依赖均已移除，运行期与 E2E 均直接使用新服务。
 - Cordova 插件已精简为 `cordova-sqlite-storage`、`cordova-plugin-camera`、`cordova-plugin-file` 和本地 `cordova-plugin-note-native`；Cordova 15/Android 构建已完成本地模拟器验证，并在 API 37 16 KB 页模拟器上完成运行时验证。
 - v2 已提供应用内备份/恢复，并兼容转换 v1 表结构的备份；旧 `Android/data/.../files` 目录仍仅作为 v1 导入源，不再作为主数据目录；旧版 ZIP/文件夹导入、恢复前回滚快照和恢复后的孤儿资源清理已完成。
 - 旧 release keystore 与明文密码仍在 Git 历史中。当前工作树已移除并从后续版本控制中忽略，但必须轮换签名密钥、清理历史后才能正式发布。

@@ -1,7 +1,6 @@
 import { createApp } from 'vue';
 import App from './App.vue';
 import router from './router';
-import store from './store';
 import {
   Tabbar,
   TabbarItem,
@@ -69,7 +68,6 @@ async function start() {
     await bootstrapApp();
     const app = createApp(App);
     registerComponents(app);
-    app.use(store);
     app.use(router);
     app.mount('#app');
   } catch (error) {

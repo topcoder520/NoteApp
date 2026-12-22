@@ -7,18 +7,19 @@ test('loads search results beyond the first page', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.list-title')).toContainText('待完成列表', { timeout: 20_000 });
   await page.evaluate(async () => {
-    const store = document.querySelector('#app').__vue_app__.config.globalProperties.$store;
+    const { getServices } = await import('/src/app/context.js');
+    const services = getServices();
     const keyword = '批量搜索测试';
     for (let index = 1; index <= 21; index += 1) {
-      await store.dispatch('addNote', {
-        Title: `${keyword} ${String(index).padStart(2, '0')}`,
-        Content: `<p>${keyword} 内容 ${index}</p>`,
-        ParentId: 0,
-        note_category_Id: 0,
-        CreateTime: `2026年12月21日 17:${String(index).padStart(2, '0')}`,
-        Year: 2026,
-        Month: 12,
-        Day: 21,
+      await services.notes.createNote({
+        title: `${keyword} ${String(index).padStart(2, '0')}`,
+        content: `<p>${keyword} 内容 ${index}</p>`,
+        parentId: 0,
+        categoryId: 0,
+        createTime: `2026年12月21日 17:${String(index).padStart(2, '0')}`,
+        year: 2026,
+        month: 12,
+        day: 21,
         timestamp: Date.now() + index,
       });
     }

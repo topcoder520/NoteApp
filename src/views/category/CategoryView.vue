@@ -33,8 +33,9 @@
 import { onActivated, ref, watch } from 'vue';
 import { Toast } from '@/util/toast';
 import { useRouter } from 'vue-router';
-import { useStore } from 'vuex';
 import { useWindowSize } from '@vant/use';
+import { getServices } from '@/app/context.js';
+import { consumeNoteListDirty } from '@/app/listRefreshState.js';
 
 export default {
   name: 'CategoryView',
@@ -53,10 +54,10 @@ export default {
   emits: {
     'openNotedetail': null,
   },
-  setup(props) {
+    setup(props) {
 
     const router = useRouter();
-    const store = useStore();
+    const services = getServices();
     const Refresh = ref(false);
     const list = ref([]);
     const loading = ref(false);
@@ -91,10 +92,7 @@ export default {
     const topItem = (item) => {
       if (item.Sort > 1) {
         //取消置顶
-        store.dispatch('updateNoteSort', {
-          Id: item.Id,
-          Sort: 1
-        }).then((resolve) => {
+        services.knowledgeBases.setFavorite(item.Id, false, 1).then((resolve) => {
           if (resolve.rowsAffected > 0) {
             initPageIndex = 1;
             list.value = [];
@@ -109,10 +107,7 @@ export default {
         });
       } else {
         //置顶
-        store.dispatch('updateNoteSort', {
-          Id: item.Id,
-          Sort: Date.now()
-        }).then((resolve) => {
+        services.knowledgeBases.setFavorite(item.Id, true, Date.now()).then((resolve) => {
           if (resolve.rowsAffected > 0) {
             initPageIndex = 1;
             list.value = [];
@@ -152,11 +147,7 @@ export default {
     };
 
     onActivated(() => {
-
-      const RefreshListState = store.state.RefreshListState;
-      console.log('store.state.RefreshListState:' + RefreshListState, typeof RefreshListState);
-      if (RefreshListState) {
-        store.commit('setRefreshListState', false);
+      if (consumeNoteListDirty()) {
         list.value = [];
         initPageIndex = 1;
         console.log('getNoteListByPage2');
@@ -184,11 +175,17 @@ export default {
     const getNoteListByPage = (pageIndex, pageSize) => {
       finished.value = false;
       console.log(pageIndex + ', ' + pageSize + ', ' + props.Date.Year + ', ' + props.Date.Month + ', ' + props.Date.Day + ', ' + props.Keywords);
-      store.dispatch('getCyNoteListByPage', { pageIndex: pageIndex, pageSize: pageSize, Year: props.Date.Year, Month: props.Date.Month, Day: props.Date.Day, State: (props.IsAll ? 0 : 1), Sort: props.IsAll, kw: props.Keywords }).then((resolve) => {
-        var listData = resolve;
+      services.knowledgeBases.listKnowledgeBases({ page: pageIndex, pageSize }).then((listData) => {
         console.log('getCyNoteListByPage=>' + JSON.stringify(listData));
         for (let i = 0; i < listData.length; i++) {
-          list.value.push(listData[i]);
+          const item = listData[i];
+          list.value.push({
+            Id: item.id,
+            Title: item.title,
+            totalNotes: item.totalNotes,
+            CreateTime: item.createTime,
+            Sort: item.sort,
+          });
         }
         // 加载状态结束
         loading.value = false;
@@ -197,6 +194,9 @@ export default {
         if (listData.length == 0) {
           finished.value = true;
         }
+      }).catch((error) => {
+        loading.value = false;
+        Toast.fail('加载知识库失败：' + (error?.message || error));
       });
     };
 

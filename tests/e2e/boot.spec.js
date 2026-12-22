@@ -62,6 +62,8 @@ test('creates a knowledge base with categories and opens its detail page', async
   await expect(page).toHaveURL(/\/CategoryDetail/);
   await expect(page.locator('.list-title')).toContainText('知识库详情');
   await expect(page.locator('.cydes')).toContainText('E2E 知识库');
+  await expect(page.locator('.cybody')).toContainText('分类甲');
+  await expect(page.locator('.cybody')).toContainText('分类乙');
   expect(pageErrors).toEqual([]);
 });
 
@@ -72,19 +74,20 @@ test('edits an existing knowledge base title and description', async ({ page }) 
   await page.goto('/');
   await expect(page.locator('.list-title')).toContainText('待完成列表', { timeout: 20_000 });
   const id = await page.evaluate(async () => {
-    const store = document.querySelector('#app').__vue_app__.config.globalProperties.$store;
+    const { getServices } = await import('/src/app/context.js');
     const router = document.querySelector('#app').__vue_app__.config.globalProperties.$router;
-    const result = await store.dispatch('addCyNote', {
-      Title: 'E2E 待编辑知识库',
-      Content: '旧描述',
-      CreateTime: '2026年12月21日 10:00',
-      Year: 2026,
-      Month: 12,
-      Day: 21,
+    const result = await getServices().knowledgeBases.createKnowledgeBase({
+      title: 'E2E 待编辑知识库',
+      content: '旧描述',
+      categories: [],
+      createTime: '2026年12月21日 10:00',
+      year: 2026,
+      month: 12,
+      day: 21,
       timestamp: Date.now(),
     });
-    await router.push({ path: '/AddCategory', query: { Id: result.insertId } });
-    return result.insertId;
+    await router.push({ path: '/AddCategory', query: { Id: result.id } });
+    return result.id;
   });
 
   await page.locator('.addcycontent input.title').fill('E2E 已编辑知识库');
@@ -93,9 +96,9 @@ test('edits an existing knowledge base title and description', async ({ page }) 
   await expect(page.locator('.addcycontent')).toBeHidden();
 
   const saved = await page.evaluate(async (noteId) => {
-    const store = document.querySelector('#app').__vue_app__.config.globalProperties.$store;
-    const note = await store.dispatch('getNoteById', noteId);
-    return { title: note.Title, content: note.Content };
+    const { getServices } = await import('/src/app/context.js');
+    const note = await getServices().knowledgeBases.getKnowledgeBase(noteId);
+    return { title: note.title, content: note.content };
   }, id);
 
   expect(saved).toEqual({

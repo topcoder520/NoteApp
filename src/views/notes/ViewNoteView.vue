@@ -64,11 +64,11 @@ import { useWindowSize } from '@vant/use';
 import { Toast } from '@/util/toast';
 import { ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useStore } from 'vuex';
 import { getNowDateString } from '@/util/date';
 import { showConfirmDialog, closeToast, showLoadingToast, showImagePreview } from 'vant';
 import { getAppContext, getServices } from '@/app/context.js';
 import { describeLongScreenshotProgress } from '@/app/longScreenshotProgress.js';
+import { markNoteListDirty } from '@/app/listRefreshState.js';
 
 import { copyText } from '@/plugin/clipboard';
 import {
@@ -87,7 +87,7 @@ export default {
         NoteReader,
     },
     setup() {
-        const store = useStore();
+        const services = getServices();
         const route = useRoute();
         const router = useRouter();
 
@@ -118,16 +118,16 @@ export default {
         const State = ref(0);
 
         const applyNoteData = (data) => {
-            title.value = data.Title;
-            PageTitle.value = data.Title;
-            categoryName.value = data.Category;
-            content.value = data.Content;
-            contentVersion.value = Number(data.ContentVersion ?? 0);
+            title.value = data.title;
+            PageTitle.value = data.title;
+            categoryName.value = data.categoryPath;
+            content.value = data.content;
+            contentVersion.value = Number(data.contentVersion ?? 0);
             conversionFailed.value = false;
-            createTime.value = data.CreateTime;
-            ParentId.value = data.ParentId;
-            note_category_Id.value = data.note_category_Id;
-            State.value = data.State;
+            createTime.value = data.createTime;
+            ParentId.value = data.parentId;
+            note_category_Id.value = data.categoryId;
+            State.value = data.state;
             showRightMenu.value = false;
         };
 
@@ -135,15 +135,15 @@ export default {
             showLoadingToast('加载中...');
             contentVersion.value = null;
             conversionFailed.value = false;
-            store.dispatch('getNoteById', cId).then(async (resolve) => {
+            services.notes.getNote(cId).then(async (resolve) => {
                 let data = resolve;
-                if (Number(data.SType ?? 0) === 0 && Number(data.ContentVersion ?? 0) === 0) {
+                if (Number(data.type ?? 0) === 0 && Number(data.contentVersion ?? 0) === 0) {
                     showLoadingToast('正在转换旧笔记...');
                     try {
                         const { migrateLegacyNoteOnDemand } = await import('@/app/legacyContentMigration.js');
                         await migrateLegacyNoteOnDemand(cId);
-                        data = await store.dispatch('getNoteById', cId);
-                        if (Number(data.ContentVersion ?? 0) === 0) {
+                        data = await services.notes.getNote(cId);
+                        if (Number(data.contentVersion ?? 0) === 0) {
                             throw new Error('旧笔记转换未完成');
                         }
                     } catch (error) {
@@ -196,7 +196,7 @@ export default {
                     contentVersion: 1,
                 });
                 await services.resources.syncNoteReferencesFromHtml(Id.value, html);
-                store.commit('setRefreshListState', true);
+                markNoteListDirty();
             } catch (error) {
                 Toast.fail('保存失败：' + (error?.message || error));
             }
@@ -312,13 +312,14 @@ export default {
             { name: '编辑笔记', },
             { name: '复制笔记', },
             { name: '复制链接', },
-            { name: '导出长截图', },
+            { name: '导出内容', },
             { name: '删除笔记', color: 'red', },
         ];
         const showScreenshotSheet = ref(false);
         const screenshotActions = [
             { name: '保存为长图' },
             { name: '导出 PDF' },
+            { name: '导出文本' },
         ];
         const screenshotProgress = ref({ visible: false, message: '', percent: 0 });
         const updateScreenshotProgress = (progress) => {
@@ -364,10 +365,10 @@ export default {
                     title: '确认删除该笔记？',
                 }).then(() => {
                     console.log('shanchu biji ');
-                    store.dispatch('delNote', { Id: Id.value, real: 1 }).then((resolve, reject) => {
+                    services.notes.deleteNote(Id.value).then((resolve, reject) => {
                         if (resolve.rowsAffected > 0) {
                             Toast.fail('删除成功');
-                            store.commit('setRefreshListState', true);
+            markNoteListDirty();
                             setTimeout(function () {
                                 history.back();
                             }, 400)
@@ -383,7 +384,22 @@ export default {
             }
         }
 
+        const exportCurrentNoteText = async () => {
+            try {
+                const { exportNoteText } = await import('@/app/noteTextExport.js');
+                await exportNoteText({ html: content.value, title: PageTitle.value });
+                Toast.success('文本已导出');
+            } catch (error) {
+                console.error('导出文本失败', error);
+                Toast.fail(`导出文本失败：${error?.message || error}`);
+            }
+        };
+
         const onSelectScreenshot = async (_action, index) => {
+            if (index === 2) {
+                await exportCurrentNoteText();
+                return;
+            }
             const format = index === 1 ? 'pdf' : 'image';
             const el = document.getElementById('richTextID');
             if (!el) {
@@ -405,8 +421,29 @@ export default {
                     Toast.success(format === 'pdf' ? 'PDF 已保存到下载目录' : '长截图已保存到相册');
                 }
             } catch (error) {
-                console.error('导出长截图失败', error);
-                Toast.fail(`导出失败：${error?.message || error}`);
+                if (
+                    error?.code === 'SCREENSHOT_TOO_LONG'
+                    || error?.code === 'SCREENSHOT_IMAGE_TOO_LONG'
+                ) {
+                    screenshotProgress.value = {
+                        ...screenshotProgress.value,
+                        visible: false,
+                    };
+                    try {
+                        await showConfirmDialog({
+                            title: '内容过长',
+                            message: `${error.message}\n\n是否改为导出文本？`,
+                            confirmButtonText: '导出文本',
+                            cancelButtonText: '取消',
+                        });
+                        await exportCurrentNoteText();
+                    } catch {
+                        // 用户取消导出文本
+                    }
+                } else {
+                    console.error('导出长截图失败', error);
+                    Toast.fail(`导出失败：${error?.message || error}`);
+                }
             } finally {
                 screenshotProgress.value = { ...screenshotProgress.value, visible: false };
             }
@@ -424,18 +461,22 @@ export default {
         const onLoadMenuData = (CyId) => {
             listMenu.value.length = 0;
             //showLoadingToast('加载中...');
-            store.dispatch('getNoteList', { note_category_Id: CyId }).then((resolve) => {
-                var listData = resolve;
+            services.notes.listNotes({
+                status: 'all',
+                categoryId: Number(CyId),
+                sort: 'manual',
+                all: true,
+            }).then((listData) => {
                 console.log('getNoteList=>' + JSON.stringify(listData));
                 let len = listData.length - 1;
                 let selectheight = 0;
                 for (let i = 0; i < listData.length; i++) {
                     var select = 0;
-                    if (listData[i].Id == Id.value) {
+                    if (listData[i].id == Id.value) {
                         select = 1;
                         selectheight = i + 1;
                     }
-                    listMenu.value.push({ Id: listData[i].Id, name: listData[i].Title, timestamp: listData[i].Timestamp, select: select, len: len });
+                    listMenu.value.push({ Id: listData[i].id, name: listData[i].title, timestamp: listData[i].timestamp, select: select, len: len });
                 }
                 setTimeout(() => {
                     var rowHeight = document.querySelector('.vrow').clientHeight + 1;
@@ -465,15 +506,9 @@ export default {
                 item2Id = listMenu.value[index + 1].Id;
                 item2Timestamp = listMenu.value[index].timestamp;
             }
-            store.dispatch('updateNoteTimestamp', {
-                Id: item1Id,
-                timestamp: item1Timestamp,
-            }).then((resolve) => {
+            services.notes.setTimestamp(item1Id, item1Timestamp).then((resolve) => {
                 if (resolve.rowsAffected > 0) {
-                    store.dispatch('updateNoteTimestamp', {
-                        Id: item2Id,
-                        timestamp: item2Timestamp,
-                    }).then((resolve2) => {
+                    services.notes.setTimestamp(item2Id, item2Timestamp).then((resolve2) => {
                         if (resolve2.rowsAffected > 0) {
                             onLoadMenuData(note_category_Id.value);
                         }

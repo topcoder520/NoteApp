@@ -27,7 +27,6 @@
 <script>
 import { ref } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
-import { useStore } from 'vuex';
 import { Toast } from '@/util/toast';
 import { pasteText, clearText } from '@/plugin/clipboard';
 import { getServices } from '@/app/context.js';
@@ -52,66 +51,67 @@ export default {
 
     const router = useRouter();
     const route = useRoute();
-    const store = useStore();
+    const services = getServices();
 
     const CyId = ref(!route.query.CyId ? 0 : Number(route.query.CyId));
     console.log(CyId.value)
     const expandedKeys = ref([]);
-    loadExpandedCategoryKeys(getServices().settings)
+    const expandedKeysReady = loadExpandedCategoryKeys(services.settings)
       .then((keys) => {
         expandedKeys.value = keys;
       })
       .catch((error) => {
         console.warn('无法加载知识库目录展开状态', error);
       });
-    const getNoteListByParentId = (PId) => {
-      store.dispatch('getCategoryList', { CyNoteId: PId }).then((resolve) => {
-        var listData = resolve;
-        console.log('getCategoryList=>' + JSON.stringify(listData));
-        let sortlistData = [];
-        for (let i = 0; i < listData.length; i++) {
-          sortlistData.push({
-            key: 'cy_' + listData[i].Id,
-            title: listData[i].CName,
-            selectable: true,
-            class: 'cyLParentNote',
-            timestamp: listData[i].Timestamp,
-            children: []
-          });
+    const getNoteListByParentId = async (PId) => {
+      try {
+        const [categories, notes] = await Promise.all([
+          services.categories.listByKnowledgeBase(PId),
+          services.notes.listNotes({
+            status: 'all',
+            knowledgeBaseId: Number(PId),
+            sort: 'category',
+            all: true,
+          }),
+        ]);
+        // Wait for the persisted tree state before rendering categories; a
+        // first render with an empty expandedKeys can emit collapse events
+        // and overwrite the saved selection.
+        await expandedKeysReady;
+        const sortlistData = categories.map((category) => ({
+          key: 'cy_' + category.id,
+          title: category.name,
+          selectable: true,
+          class: 'cyLParentNote',
+          timestamp: category.timestamp,
+          children: [],
+        }));
+        for (const note of notes) {
+          if (note.categoryId == 0) {
+            insertDataSortTimestamp({
+              title: note.title,
+              key: note.id,
+              class: 'cyLleafNote',
+              timestamp: note.timestamp,
+            }, sortlistData);
+            continue;
+          }
+          const categoryItem = sortlistData.find(
+            (item) => item.key === 'cy_' + note.categoryId,
+          );
+          if (categoryItem?.children) {
+            categoryItem.children.push({
+              title: note.title,
+              key: note.id,
+              class: 'cyLleafNote',
+            });
+          }
         }
-
-        store.dispatch('getNoteListByParentId', { ParentId: PId }).then((resolve) => {
-          var listData = resolve;
-          console.log('getNoteListByParentId=>' + JSON.stringify(listData));
-          treeData.value.length = 0;
-          for (let i = 0; i < listData.length; i++) {
-            let item = listData[i];
-            if (item.note_category_Id == 0) {
-              insertDataSortTimestamp({
-                title: item.Title,
-                key: item.Id,
-                class: 'cyLleafNote',
-                timestamp: item.Timestamp
-              }, sortlistData);
-              continue;
-            }
-            for (let j = 0; j < sortlistData.length; j++) {
-              const categoryItem = sortlistData[j];
-              let cykey = 'cy_' + item.note_category_Id;
-              if (categoryItem.key == cykey && categoryItem.children) {
-                categoryItem.children.push({ title: item.Title, key: item.Id, class: 'cyLleafNote' });
-                break;
-              }
-            }
-          }
-          for (let i = 0; i < sortlistData.length; i++) {
-            const categoryItem = sortlistData[i];
-            treeData.value.push(categoryItem);
-          }
-          console.log(treeData.value);
-        });
-      });
-    }
+        treeData.value = sortlistData;
+      } catch (error) {
+        console.log('getNoteListByParentId failed: ' + error);
+      }
+    };
     getNoteListByParentId(CyId.value);
 
     const insertDataSortTimestamp = (item, arr) => {
@@ -136,14 +136,15 @@ export default {
 
     const menuTitle = ref('');
     const menuContent = ref('');
-    const getNoteById = (CId) => {
-      store.dispatch('getNoteById', CId).then((resolve) => {
-        const data = resolve;
-        menuTitle.value = data.Title;
-        menuContent.value = data.Content;
-      }).catch((reject) => {
-        console.log('查询笔记失败：' + reject);
-      });
+    const getNoteById = async (CId) => {
+      try {
+        const data = await services.knowledgeBases.getKnowledgeBase(CId);
+        if (!data) return;
+        menuTitle.value = data.title;
+        menuContent.value = data.content;
+      } catch (error) {
+        console.log('查询知识库失败：' + error);
+      }
     };
     getNoteById(CyId.value);
 
@@ -197,11 +198,9 @@ export default {
       if (index == 0) {
         pasteText().then((res) => {
           var noteId = res.replace('appnote:Id=', '');
-          store.dispatch('updateNoteCategory', {
-            Id: noteId,
-            Category: menuTitle.value + '/' + selectNoteTitle.value,
-            ParentId: CyId.value,
-            note_category_Id: NCId.value,
+          services.notes.moveNote(noteId, {
+            parentId: CyId.value,
+            categoryId: NCId.value,
           }).then((resolve) => {
             if (resolve.rowsAffected > 0) {
               getNoteById(CyId.value);
@@ -221,7 +220,7 @@ export default {
     const expandNode = (key, e) => {
       console.log(key, e);
       //NCId.value = -1;
-      setCategoryExpanded(getServices().settings, e.node.key, e.expanded)
+      setCategoryExpanded(services.settings, e.node.key, e.expanded)
         .catch((error) => {
           console.warn('无法保存知识库目录展开状态', error);
         });

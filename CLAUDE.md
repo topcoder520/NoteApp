@@ -4,7 +4,7 @@ This file provides guidance to Claude Code when working in this repository.
 
 ## 项目概览
 
-NoteApp 2.0 是基于 Cordova 的 Android 笔记应用。技术栈：Vue 3 + Vite + Vue Router + Vuex（过渡）+ Vant 4 + Tiptap。Cordova 侧使用 `cordova-sqlite-storage` 和本地原生插件 `cordova-plugin-note-native`；浏览器端使用 SQL.js + IndexedDB 运行测试。
+NoteApp 2.0 是基于 Cordova 的 Android 笔记应用。技术栈：Vue 3 + Vite + Vue Router + Vant 4 + Tiptap。Cordova 侧使用 `cordova-sqlite-storage` 和本地原生插件 `cordova-plugin-note-native`；浏览器端使用 SQL.js + IndexedDB 运行测试。
 
 升级目标、阶段状态和验证记录见 `docs/UPGRADE_PROGRESS.md`。`docs/ARCHITECTURE.md` 包含历史背景、2.0 架构说明和已同步的 P0/P1/P2 状态表，当前进度以 `UPGRADE_PROGRESS.md` 和源码为准。
 
@@ -44,7 +44,7 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 
 ### 路由与状态
 
-应用使用命名路由视图：默认 `<router-view>` 承载主标签页，`<router-view name="NewNote">` 承载编辑/详情叠加页。路由在 `src/router/index.js`；Cordova 安全源下使用 hash history，知识库详情页按需加载。`src/store/` 是过渡兼容门面，新代码优先直接使用 `getServices()`。
+应用使用命名路由视图：默认 `<router-view>` 承载主标签页，`<router-view name="NewNote">` 承载编辑/详情叠加页。路由在 `src/router/index.js`；Cordova 安全源下使用 hash history，知识库详情页按需加载。Vuex 已移除，页面统一通过 `src/app/context.js` 获取 services。
 
 ### 原生能力
 
@@ -74,7 +74,7 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 - 已在 API 37 x86_64 16 KB 页模拟器（`getconf PAGE_SIZE=16384`）上完成运行时验证：Debug APK 安装启动正常、`libsqlc-ndk-native-driver.so` 成功加载、SQLite 读写与笔记持久化通过；arm64 16 KB 真机尚未覆盖。
 - 设置页新增“重试旧网页图片”：对旧远程图片走 HTTPS 下载（HTTP 源地址先尝试 HTTPS）。首轮把远程图片占位 115 降到 5、补全 110 个元素；后续在当前数据上补充重试又补回 3 张（runoob/xhscdn/fx361）。当前仍剩 5 个远程图片元素（3 个 URL：mp.weixin 404 ×3、leavescn HTTPS→HTTP、runjian 403）和 4 个 local/png.jpg 占位；当前资源 1066 行/1066 文件一致，旧 APK 等 7 个本地附件源文件缺失。
 - 长截图/PDF（MediaStore + SAF 回退）已实现，旧截图和权限插件已移除；旧版应用 ZIP 和文件夹导入、资源 GC 调度、恢复后资源清理（含无数据行历史孤儿文件）均已实现。
-- 长截图导出支持分段渲染/合成/保存进度覆盖层，进度文案和插件行为有单元测试；分段高度已改为 1200–2400 CSS px 自适应并限制每段约 4M 像素（`resolveSegmentHeight`）。Android 10 临时 30 节/10934px 笔记真机验证：10 段 5.69 秒→5 段 3.43 秒，输出均为 640×21868 JPEG。
+- 长截图导出支持分段渲染/合成/保存进度覆盖层，进度文案和插件行为有单元测试；分段高度已改为 1200–2400 CSS px 自适应并限制每段约 4M 像素（`resolveSegmentHeight`）。Android 10 临时 30 节/10934px 笔记真机验证：10 段 5.69 秒→5 段 3.43 秒，输出均为 640×21868 JPEG；这些旧截图耗时数据在自动化轮询下采集，不代表真实使用（见下）。超过 80 段时拒绝一次性长图/PDF 导出并在确认框中提供“导出文本”；“导出文本”按段落保留换行、勾选、图片占位和表格，通过 UTF-8 .txt 保存到 Download/NoteApp。真机验证 Id=1001 超长笔记（预计 177 段）会提前提示，文本导出 526,484 字节/9,602 行。截图准备阶段会把 lazy 图片设为 eager，并在 `onclone` 中使用按显示尺寸 × scale 预缩放的 WebP 复制（`createImageReplacements`）。**真实速度关键**：Playwright 的页面轮询会持续请求 rAF，导致测试“偏快”——ADB 触摸真实流程对 `2号线`（15 张照片、4 段）为 32–58 秒，而开启轮询约 6 秒；`exportLongScreenshot` 已用 `startFrameKeepAlive` 在导出期间保持 rAF 请求、`finally` 停止，修复后关闭 CDP、仅 ADB 点击的真实导出为 **6.37 秒**，输出 640×17504 JPEG；此前 3.94/4.15 秒等数字受自动化轮询影响，不可作为普通使用耗时。
 - 长笔记阅读器渲染已改为 DOMPurify 直接输出 `DocumentFragment` 并由 `NoteReader` 单次挂载，避免二次 HTML 解析；本地 jsdom 519 KB/20,000 元素微基准约 693→499 ms，真机最长笔记（Id=1002，约 587 KB）从路由到内容就绪约 1.94 秒。Worker 粘贴清洗经评估不实施（该 500 KB 文本粘贴基准由 ProseMirror 主线程解析主导，且 DOMPurify 依赖 DOM）；保留现有主线程粘贴处理。
 - 应用内 ZIP 备份/恢复已落地：`src/core/backup/`、`src/app/backupManager.js`、`src/app/backupScheduler.js`；Cordova 自动备份保留 7 份、24 小时检查，设置页支持手动导出/导入、自动备份恢复、旧版应用 ZIP/文件夹导入；普通备份恢复前会先创建回滚快照，并支持把 v1 表结构备份转换为当前 schema；已压缩 MIME 资源备份时不做二次 deflate。自动备份另有总容量上限（默认 4 GiB，可在设置页选择保留份数 1–7 和空间上限 2/4/8 GB 或“不限”），超额时清理最旧自动备份并始终保留最新一份；手动/旧版备份不受影响。
 - 启动后约 8 秒会调度资源 GC（24 小时一次、保留 24 小时、清理无引用资源行及其文件，并扫描无数据行的存储孤儿文件）；恢复/旧版导入后会清理旧数据库跟踪的资源文件，删除失败的资源行可在后续 GC 重试。
@@ -86,14 +86,15 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 - 阅读器附件支持打开/分享/保存到下载：Android 10+ 通过 MediaStore 保存到 `Download/NoteApp`，旧版本回退系统文档选择器；保存时会处理 MediaStore 重名并返回实际文件名。打开/分享使用独立的 `NoteNativeFileProvider` 子类、显式目标包 URI 授权和原始文件名缓存别名；真机已验证保存、重名后缀、文本编辑器打开和原始文件名显示，分享流程复用同一授权机制但未实际发送文件。Android 7–9 回退仅由单元测试覆盖。
 - 真机当前数据为 893 条 note、1066 个 resource、1259 条 note_resource；在补回旧远程图片后已生成新的手动备份 `NoteApp-backup-20261222-133515433.zip`，旧的手动备份保留。
 - 知识库目录展开状态已迁入 `app_setting.categoryTreeExpandedKeys`（JSON 键数组）；启动时迁移旧 `cy_*` localStorage 键并在写库成功后删除；知识库详情页不再直接访问 localStorage，旧 Vuex localStorage getter/mutation 已删除。
-- 页面迁移：CalendarView 的月份查询改用 `services.notes.listNotesNearMonths`，SearchView 的知识库/分类下拉改用 `services.knowledgeBases.listAllKnowledgeBases` / `services.categories.listByKnowledgeBase`；二者已不再使用 Vuex。首页/笔记列表/笔记查看编辑/知识库管理等其余页面仍在使用过渡 Vuex 门面（SearchView 中的 NotesView 仍待迁移）。
+- 页面迁移完成：全部页面已改用 notes/categories/knowledgeBases 服务；Vuex 依赖、`src/store`、`main.js` 注册和 `src/store/mutations.js` 均已移除。`src/app/listRefreshState.js` 的 mark/consume 取代旧 RefreshListState。E2E 测试也改为在页面内动态导入 `/src/app/context.js` 后直接调用新服务准备数据。CategoryDetailView 初始化时必须先 `await expandedKeysReady` 再设置 treeData，否则 Ant Tree 的折叠事件会删除已保存的展开键。
 - 新建/编辑笔记页支持通过分类选择器把笔记放入知识库或知识库下的分类，未选择时保存为“未分类”。
 - 笔记删除已改为写 `DeletedAt` 的软删除，完成状态继续由 `State` 表示；设置页“已完成/回收站”可恢复或永久删除，软删除期间资源引用保留。
 - TabBar 可见性由路由 `meta.hideTabBar` 控制，旧的 `SelectTabBar` Vuex 状态和生命周期调用已移除；搜索 E2E 已验证可加载超过第一页。
 - 已清理未使用的路由出口、全局组件和死删除逻辑，列表 key 使用业务 `Id`；架构文档 P0/P1/P2 状态表已同步，搜索 LIKE 模糊查询暂保留。
 - Cordova 安全源下使用 hash 路由，避免刷新 SPA 路径时 asset loader 找不到 `www/Setting`。
 - `npm run lint` 已清零；`.github/workflows/ci.yml` 在 push/PR 上运行 lint、单元/集成测试、E2E 和 Web 构建，并有独立的 Android Debug 构建 + `npm run verify:apk` job（远端尚未首次运行）。
-- 当前测试基线：单元/集成测试 108 个、浏览器 E2E 15 个。
+- 当前测试基线：单元/集成测试 112 个、浏览器 E2E 15 个。
+- 当前验收范围（2026-12-22 负责人确认）：仅 Android 10；Android 7–9 / 11–16 设备矩阵和 Android 7–9 SAF 回退真机验证暂缓、后续再验证；当前测试继续使用现有测试签名、不轮换，Git 历史清理由人工处理。正式发布前仍按 `docs/RELEASE.md` 执行新密钥和发布检查。
 
 ## 构建钩子
 

@@ -53,16 +53,15 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useStore } from 'vuex';
 import { Icon as VanIcon, NavBar as VanNavBar } from 'vant';
 import NoteEditor from '@/components/editor/NoteEditor.vue';
 import { getServices } from '@/app/context.js';
+import { markNoteListDirty } from '@/app/listRefreshState.js';
 import { Toast } from '@/util/toast';
 import { buildNoteLocationOptions } from '@/app/noteLocationOptions.js';
 
 const route = useRoute();
 const router = useRouter();
-const store = useStore();
 
 const Id = ref(Number(route.query.Id || 0));
 const cpId = ref(Number(route.query.cpId || 0));
@@ -213,7 +212,7 @@ async function onClickRight() {
       syncWarning = '资源引用同步失败';
       console.warn('Note resource references were not synchronized', error);
     }
-    store.commit('setRefreshListState', true);
+    markNoteListDirty();
     if (syncWarning) Toast.fail(`笔记已保存，但${syncWarning}`);
     else Toast('保存成功');
 

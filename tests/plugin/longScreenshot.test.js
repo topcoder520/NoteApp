@@ -94,4 +94,20 @@ describe('long screenshot export', () => {
     expect(resolveSegmentHeight(768, 2)).toBe(1302);
     expect(resolveSegmentHeight(1080, 2)).toBe(1200);
   });
+
+  it('rejects very long exports before any segment is captured', async () => {
+    Object.defineProperty(element, 'scrollHeight', {
+      configurable: true,
+      value: 200000,
+    });
+
+    await expect(exportLongScreenshot(element, {
+      format: 'pdf',
+      title: '超长内容',
+    })).rejects.toMatchObject({
+      code: 'SCREENSHOT_TOO_LONG',
+      segmentCount: 84,
+    });
+    expect(html2canvas).not.toHaveBeenCalled();
+  });
 });

@@ -7,50 +7,48 @@ test('restores completed and trashed notes from settings', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.list-title')).toContainText('待完成列表', { timeout: 20_000 });
   const ids = await page.evaluate(async () => {
-    const store = document.querySelector('#app').__vue_app__.config.globalProperties.$store;
-    const completed = await store.dispatch('addNote', {
-      Title: '已完成归档测试',
-      Content: '<p>completed archive</p>',
-      ParentId: 0,
-      note_category_Id: 0,
-      CreateTime: '2026年12月21日 16:00',
-      Year: 2026,
-      Month: 12,
-      Day: 21,
+    const { getServices } = await import('/src/app/context.js');
+    const services = getServices();
+    const completed = await services.notes.createNote({
+      title: '已完成归档测试',
+      content: '<p>completed archive</p>',
+      parentId: 0,
+      categoryId: 0,
+      createTime: '2026年12月21日 16:00',
+      year: 2026,
+      month: 12,
+      day: 21,
       timestamp: Date.now(),
     });
-    await store.dispatch('updateNoteCompletion', {
-      Id: completed.insertId,
-      completed: true,
-    });
-    const deleted = await store.dispatch('addNote', {
-      Title: '回收站归档测试',
-      Content: '<p>trash archive</p>',
-      ParentId: 0,
-      note_category_Id: 0,
-      CreateTime: '2026年12月21日 16:01',
-      Year: 2026,
-      Month: 12,
-      Day: 21,
+    await services.notes.setCompleted(completed, true);
+    const deleted = await services.notes.createNote({
+      title: '回收站归档测试',
+      content: '<p>trash archive</p>',
+      parentId: 0,
+      categoryId: 0,
+      createTime: '2026年12月21日 16:01',
+      year: 2026,
+      month: 12,
+      day: 21,
       timestamp: Date.now(),
     });
-    await store.dispatch('delNote', { Id: deleted.insertId, real: 1 });
-    const deletedForever = await store.dispatch('addNote', {
-      Title: '永久删除归档测试',
-      Content: '<p>forever archive</p>',
-      ParentId: 0,
-      note_category_Id: 0,
-      CreateTime: '2026年12月21日 16:02',
-      Year: 2026,
-      Month: 12,
-      Day: 21,
+    await services.notes.deleteNote(deleted);
+    const deletedForever = await services.notes.createNote({
+      title: '永久删除归档测试',
+      content: '<p>forever archive</p>',
+      parentId: 0,
+      categoryId: 0,
+      createTime: '2026年12月21日 16:02',
+      year: 2026,
+      month: 12,
+      day: 21,
       timestamp: Date.now(),
     });
-    await store.dispatch('delNote', { Id: deletedForever.insertId, real: 1 });
+    await services.notes.deleteNote(deletedForever);
     return {
-      completed: completed.insertId,
-      deleted: deleted.insertId,
-      deletedForever: deletedForever.insertId,
+      completed,
+      deleted,
+      deletedForever,
     };
   });
 
@@ -70,9 +68,9 @@ test('restores completed and trashed notes from settings', async ({ page }) => {
   await completedRow.getByRole('button', { name: '恢复待完成' }).click();
   await expect(completedRow).toHaveCount(0);
   expect(await page.evaluate(async (id) => {
-    const store = document.querySelector('#app').__vue_app__.config.globalProperties.$store;
-    const note = await store.dispatch('getNoteById', id);
-    return note.State;
+    const { getServices } = await import('/src/app/context.js');
+    const note = await getServices().notes.getNote(id);
+    return note.state;
   }, ids.completed)).toBe(1);
 
   await page.locator('.note-archive-page .van-nav-bar__left').click();

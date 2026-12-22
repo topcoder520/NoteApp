@@ -10,6 +10,19 @@ const MAX_SEGMENT_PIXELS = 4_000_000;
 const MAX_LONG_IMAGE_PIXELS = 16_000_000;
 const MIN_LONG_IMAGE_SCALE = 0.75;
 const MAX_CAPTURE_SCALE = 2;
+export const MAX_LONG_SCREENSHOT_SEGMENTS = 80;
+
+export class LongScreenshotTooLongError extends Error {
+  constructor(segmentCount) {
+    super(
+      `内容过长：预计需要 ${segmentCount} 段渲染，超过一次性导出上限 `
+      + `${MAX_LONG_SCREENSHOT_SEGMENTS} 段。请改用“导出文本”，或分段后再导出。`,
+    );
+    this.name = 'LongScreenshotTooLongError';
+    this.code = 'SCREENSHOT_TOO_LONG';
+    this.segmentCount = segmentCount;
+  }
+}
 
 export function resolveSegmentHeight(width, scale) {
   const pixelLimited = Math.floor(
@@ -19,6 +32,24 @@ export function resolveSegmentHeight(width, scale) {
     MIN_SEGMENT_HEIGHT_PX,
     Math.min(MAX_SEGMENT_HEIGHT_PX, pixelLimited),
   );
+}
+
+function startFrameKeepAlive() {
+  if (typeof requestAnimationFrame !== 'function') return () => {};
+  let active = true;
+  const tick = () => {
+    if (!active) return;
+    // A synchronous rAF stub (used by unit tests) must not recurse forever.
+    let scheduled = true;
+    requestAnimationFrame(() => {
+      if (!scheduled && active) tick();
+    });
+    scheduled = false;
+  };
+  tick();
+  return () => {
+    active = false;
+  };
 }
 
 function callNative(method, options) {
@@ -70,10 +101,70 @@ function emitProgress(onProgress, progress) {
 
 async function prepareDom(element) {
   if (document.fonts?.ready) await document.fonts.ready;
+  // html2canvas still needs to read every image. Trigger eager loading here so
+  // lazy reader images in off-screen segments do not stall the first segment.
+  for (const image of element.querySelectorAll('img[loading="lazy"]')) {
+    image.loading = 'eager';
+  }
   await waitForImages(element);
   await new Promise((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(resolve));
   });
+}
+
+function loadImageElement(source) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('图片加载失败'));
+    image.src = source;
+  });
+}
+
+async function createImageReplacements(element, scale) {
+  const replacements = new Map();
+  const images = Array.from(element.querySelectorAll('img'));
+  await Promise.all(images.map(async (image) => {
+    const source = image.currentSrc || image.src;
+    if (!source) return;
+    let loaded = image;
+    if (!image.complete || !image.naturalWidth) {
+      try {
+        loaded = await loadImageElement(source);
+      } catch {
+        return;
+      }
+    }
+
+    const rect = image.getBoundingClientRect();
+    const cssWidth = rect.width || image.clientWidth;
+    const cssHeight = rect.height || image.clientHeight;
+    if (!cssWidth || !cssHeight) return;
+    const width = Math.max(1, Math.ceil(cssWidth * scale));
+    const height = Math.max(1, Math.ceil(cssHeight * scale));
+    if (width >= loaded.naturalWidth && height >= loaded.naturalHeight) return;
+
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d');
+      if (!context) return;
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(loaded, 0, 0, width, height);
+      const dataUrl = canvas.toDataURL('image/webp', 0.9);
+      canvas.width = 0;
+      canvas.height = 0;
+      if (!dataUrl) return;
+      const resourceId = image.getAttribute('data-resource-id');
+      if (resourceId) replacements.set(`id:${resourceId}`, dataUrl);
+      replacements.set(`src:${source}`, dataUrl);
+    } catch (error) {
+      console.warn('Unable to downscale screenshot image', error);
+    }
+  }));
+  return replacements;
 }
 
 async function captureSegments(element, format, onProgress) {
@@ -82,18 +173,44 @@ async function captureSegments(element, format, onProgress) {
   const height = Math.max(1, Math.ceil(element.scrollHeight || element.clientHeight));
 
   let scale = MAX_CAPTURE_SCALE;
+  let imageScaleTooSmall = false;
   if (format === 'image') {
-    scale = Math.min(
+    const computedScale = Math.min(
       MAX_CAPTURE_SCALE,
       Math.sqrt(MAX_LONG_IMAGE_PIXELS / (width * height)),
     );
-    if (!Number.isFinite(scale) || scale < MIN_LONG_IMAGE_SCALE) {
-      throw new Error('内容过长，无法生成清晰长图，请改用 PDF 导出');
+    if (!Number.isFinite(computedScale) || computedScale < MIN_LONG_IMAGE_SCALE) {
+      imageScaleTooSmall = true;
+    } else {
+      scale = computedScale;
     }
   }
 
   const segmentHeight = resolveSegmentHeight(width, scale);
   const total = Math.max(1, Math.ceil(height / segmentHeight));
+  if (total > MAX_LONG_SCREENSHOT_SEGMENTS) {
+    throw new LongScreenshotTooLongError(total);
+  }
+  if (imageScaleTooSmall) {
+    const error = new Error('内容较长，无法生成清晰长图，请改用“导出文本”或分段导出。');
+    error.code = 'SCREENSHOT_IMAGE_TOO_LONG';
+    throw error;
+  }
+  const imageReplacements = await createImageReplacements(element, scale);
+  const applyImageReplacements = (clonedDocument) => {
+    if (imageReplacements.size === 0) return;
+    for (const image of clonedDocument.querySelectorAll('img')) {
+      const resourceId = image.getAttribute('data-resource-id');
+      const source = image.getAttribute('src');
+      const replacement = (
+        resourceId ? imageReplacements.get(`id:${resourceId}`) : null
+      ) || (source ? imageReplacements.get(`src:${source}`) : null);
+      if (!replacement) continue;
+      image.setAttribute('src', replacement);
+      image.removeAttribute('srcset');
+      image.removeAttribute('loading');
+    }
+  };
   emitProgress(onProgress, { phase: 'prepare', completed: 0, total, format });
   const token = `noteshot-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   const segments = [];
@@ -112,6 +229,7 @@ async function captureSegments(element, format, onProgress) {
         allowTaint: false,
         imageTimeout: 20000,
         logging: false,
+        onclone: applyImageReplacements,
       });
       const blob = await new Promise((resolve) => {
         canvas.toBlob(resolve, 'image/jpeg', 0.95);
@@ -178,6 +296,10 @@ export async function exportLongScreenshot(
   const outputName = `${baseName}.${isPdf ? 'pdf' : 'jpg'}`;
   const displayName = outputName;
 
+  // Chromium/WebView deprioritises image decoding and canvas work while no
+  // frame is being requested. Without this loop export is materially slower
+  // in normal use than when automated tests keep polling with requestAnimationFrame.
+  const stopFrameKeepAlive = startFrameKeepAlive();
   let capture;
   try {
     capture = await captureSegments(element, format, onProgress);
@@ -209,6 +331,7 @@ export async function exportLongScreenshot(
       path: composed.path,
     };
   } finally {
+    stopFrameKeepAlive();
     if (capture) {
       await Promise.all(capture.segments.map((segment) => (
         removeTempFile(segment.name).catch(() => {})
