@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -21,6 +23,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.system.Os;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
@@ -60,6 +63,7 @@ import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Enumeration;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -1460,6 +1464,19 @@ public class NoteNativePlugin extends CordovaPlugin {
         output.flush();
     }
 
+    private boolean deleteExportedDocument(Uri targetUri) {
+        ContentResolver resolver = cordova.getActivity().getContentResolver();
+        try {
+            if (resolver.delete(targetUri, null, null) > 0) return true;
+        } catch (Exception ignored) {
+        }
+        try {
+            return DocumentsContract.deleteDocument(resolver, targetUri);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private File localFileFromPath(String rawPath) throws IOException {
         if (rawPath == null || rawPath.isEmpty()) throw new IOException("缺少文件路径");
         Uri parsed = Uri.parse(rawPath);
@@ -1667,9 +1684,28 @@ public class NoteNativePlugin extends CordovaPlugin {
                 ContentValues published = new ContentValues();
                 published.put(MediaStore.MediaColumns.IS_PENDING, 0);
                 resolver.update(insertedUri, published, null, null);
+                String actualName = savedName;
+                try (Cursor cursor = resolver.query(
+                        insertedUri,
+                        new String[]{MediaStore.MediaColumns.DISPLAY_NAME},
+                        null,
+                        null,
+                        null)) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        int nameIndex = cursor.getColumnIndex(
+                                MediaStore.MediaColumns.DISPLAY_NAME);
+                        if (nameIndex >= 0 && !cursor.isNull(nameIndex)) {
+                            String queriedName = cursor.getString(nameIndex);
+                            if (queriedName != null && !queriedName.isEmpty()) {
+                                actualName = queriedName;
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
                 JSONObject result = new JSONObject();
                 result.put("uri", insertedUri.toString());
-                result.put("name", savedName);
+                result.put("name", actualName);
                 result.put("relativePath", relativePath);
                 callbackContext.success(result);
             } catch (Exception error) {
@@ -1909,7 +1945,7 @@ public class NoteNativePlugin extends CordovaPlugin {
                 OperationState operation = null;
                 try {
                     if (sourceFile == null) throw new IOException("源文件不存在");
-                    operation = beginOperation("正在写入备份文件", sourceFile.length(), false);
+                    operation = beginOperation("正在写入备份文件", sourceFile.length(), true);
                     try (InputStream input =
                                  new BufferedInputStream(new FileInputStream(sourceFile));
                          OutputStream output = cordova.getActivity()
@@ -1920,6 +1956,7 @@ public class NoteNativePlugin extends CordovaPlugin {
                         long copied = 0;
                         int read;
                         while ((read = input.read(buffer)) != -1) {
+                            checkOperationCancelled(operation);
                             copied += read;
                             output.write(buffer, 0, read);
                             markOperation(operation, copied);
@@ -1933,7 +1970,20 @@ public class NoteNativePlugin extends CordovaPlugin {
                     result.put("size", sourceFile.length());
                     callback.success(result);
                 } catch (Exception error) {
-                    callback.error("exportFile result failed: " + error.getMessage());
+                    if (operation != null && operation.cancelled) {
+                        boolean cleanupFailed = !deleteExportedDocument(targetUri);
+                        try {
+                            JSONObject result = new JSONObject();
+                            result.put("cancelled", true);
+                            result.put("cleanupFailed", cleanupFailed);
+                            callback.success(result);
+                        } catch (JSONException jsonError) {
+                            callback.error(
+                                    "exportFile result failed: " + jsonError.getMessage());
+                        }
+                    } else {
+                        callback.error("exportFile result failed: " + error.getMessage());
+                    }
                 } finally {
                     if (operation != null) endOperation(operation);
                 }
@@ -2061,7 +2111,7 @@ public class NoteNativePlugin extends CordovaPlugin {
         });
     }
 
-    private Uri shareableUri(String rawUri) throws IOException {
+    private Uri shareableUri(String rawUri, String displayName) throws IOException {
         Uri parsed = Uri.parse(rawUri);
         String scheme = parsed.getScheme();
         if ("content".equalsIgnoreCase(scheme)) return parsed;
@@ -2074,12 +2124,79 @@ public class NoteNativePlugin extends CordovaPlugin {
             throw new IOException("不支持的文件 URI");
         }
         if (!file.isFile()) throw new IOException("文件不存在");
+        File shareFile = prepareShareAlias(file, displayName);
         String authority = cordova.getActivity().getPackageName()
                 + ".notenative.fileprovider";
         try {
-            return FileProvider.getUriForFile(cordova.getActivity(), authority, file);
+            return FileProvider.getUriForFile(cordova.getActivity(), authority, shareFile);
         } catch (IllegalArgumentException error) {
             throw new IOException("文件不在可分享目录中");
+        }
+    }
+
+    private File prepareShareAlias(File source, String rawDisplayName) {
+        String displayName = sanitizeShareName(rawDisplayName, source.getName());
+        if (displayName.equals(source.getName())) return source;
+        File shareRoot = new File(cordova.getActivity().getCacheDir(), "share");
+        if (!shareRoot.exists() && !shareRoot.mkdirs()) return source;
+        String folderName = Integer.toHexString(source.getAbsolutePath().hashCode())
+                + "-" + source.getName();
+        File folder = new File(shareRoot, folderName);
+        if (!folder.exists() && !folder.mkdirs()) return source;
+        File alias = new File(folder, displayName);
+        long now = System.currentTimeMillis();
+        pruneOldShareAliases(shareRoot, folder, now);
+        try {
+            if (!alias.isFile() || alias.length() != source.length()) {
+                if (alias.exists() && !alias.delete()) return source;
+                try {
+                    Os.link(source.getAbsolutePath(), alias.getAbsolutePath());
+                } catch (Exception linkError) {
+                    copyFile(source, alias);
+                }
+            }
+            // Directory timestamps track the last use of this alias, not the
+            // resource file itself (a hard link shares the source inode).
+            //noinspection ResultOfMethodCallIgnored
+            folder.setLastModified(now);
+            return alias;
+        } catch (Exception error) {
+            return source;
+        }
+    }
+
+    private String sanitizeShareName(String rawName, String fallback) {
+        String name = rawName == null ? "" : rawName.trim();
+        if (name.isEmpty() || name.contains("/") || name.contains("\\")
+                || name.contains("..") || name.indexOf('\0') >= 0) {
+            name = fallback;
+        }
+        if (name.length() > 180) {
+            int dot = name.lastIndexOf('.');
+            String extension = dot > 0 && name.length() - dot <= 20
+                    ? name.substring(dot)
+                    : "";
+            name = name.substring(0, Math.max(1, 180 - extension.length())) + extension;
+        }
+        return name;
+    }
+
+    private void pruneOldShareAliases(File shareRoot, File currentFolder, long now) {
+        File[] folders = shareRoot.listFiles();
+        if (folders == null) return;
+        long cutoff = now - 24L * 60L * 60L * 1000L;
+        for (File folder : folders) {
+            if (!folder.isDirectory() || folder.equals(currentFolder)) continue;
+            if (folder.lastModified() >= cutoff) continue;
+            File[] files = folder.listFiles();
+            if (files != null) {
+                for (File file : files) {
+                    //noinspection ResultOfMethodCallIgnored
+                    file.delete();
+                }
+            }
+            //noinspection ResultOfMethodCallIgnored
+            folder.delete();
         }
     }
 
@@ -2099,33 +2216,71 @@ public class NoteNativePlugin extends CordovaPlugin {
 
     private void openOrShareFile(JSONObject options, boolean share,
                                  CallbackContext callbackContext) {
-        cordova.getActivity().runOnUiThread(() -> {
+        cordova.getThreadPool().execute(() -> {
             try {
                 if (options == null) throw new IOException("缺少文件参数");
                 String rawUri = options.optString("uri", "");
                 if (rawUri.isEmpty()) throw new IOException("缺少文件 URI");
-                Uri uri = shareableUri(rawUri);
+                Uri uri = shareableUri(rawUri, options.optString("displayName", ""));
                 String mime = options.optString("mime", "");
                 if (mime.isEmpty() || "*/*".equals(mime)) mime = guessMime(rawUri);
                 String title = options.optString("title", share ? "分享文件" : "打开文件");
-
-                Intent intent = new Intent(share ? Intent.ACTION_SEND : Intent.ACTION_VIEW);
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                intent.setClipData(ClipData.newRawUri("", uri));
-                if (share) {
-                    intent.setType(mime);
-                    intent.putExtra(Intent.EXTRA_STREAM, uri);
-                } else {
-                    intent.setDataAndType(uri, mime);
-                }
-                Intent chooser = Intent.createChooser(intent, title);
-                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                cordova.getActivity().startActivity(chooser);
-                callbackContext.success();
+                final Uri finalUri = uri;
+                final String finalMime = mime;
+                final String finalTitle = title;
+                cordova.getActivity().runOnUiThread(() -> {
+                    try {
+                        Intent intent = new Intent(
+                                share ? Intent.ACTION_SEND : Intent.ACTION_VIEW);
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        intent.setClipData(ClipData.newRawUri("", finalUri));
+                        if (share) {
+                            intent.setType(finalMime);
+                            intent.putExtra(Intent.EXTRA_STREAM, finalUri);
+                        } else {
+                            intent.setDataAndType(finalUri, finalMime);
+                        }
+                        grantUriToResolvers(intent, finalUri);
+                        Intent alternate = new Intent(
+                                share ? Intent.ACTION_VIEW : Intent.ACTION_SEND);
+                        if (share) {
+                            alternate.setDataAndType(finalUri, finalMime);
+                        } else {
+                            alternate.setType(finalMime);
+                            alternate.putExtra(Intent.EXTRA_STREAM, finalUri);
+                        }
+                        alternate.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        alternate.setClipData(ClipData.newRawUri("", finalUri));
+                        grantUriToResolvers(alternate, finalUri);
+                        Intent chooser = Intent.createChooser(intent, finalTitle);
+                        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        chooser.setClipData(ClipData.newRawUri("", finalUri));
+                        cordova.getActivity().startActivity(chooser);
+                        callbackContext.success();
+                    } catch (Exception error) {
+                        callbackContext.error("openFile failed: " + error.getMessage());
+                    }
+                });
             } catch (Exception error) {
                 callbackContext.error("openFile failed: " + error.getMessage());
             }
         });
+    }
+
+    private void grantUriToResolvers(Intent intent, Uri uri) {
+        PackageManager packageManager = cordova.getActivity().getPackageManager();
+        List<ResolveInfo> handlers = packageManager.queryIntentActivities(
+                intent, PackageManager.MATCH_DEFAULT_ONLY);
+        for (ResolveInfo handler : handlers) {
+            if (handler.activityInfo == null) continue;
+            try {
+                cordova.getActivity().grantUriPermission(
+                        handler.activityInfo.packageName,
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})

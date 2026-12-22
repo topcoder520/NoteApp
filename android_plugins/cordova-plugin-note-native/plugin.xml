@@ -17,7 +17,7 @@
         </config-file>
         <config-file target="AndroidManifest.xml" parent="application">
             <provider
-                android:name="androidx.core.content.FileProvider"
+                android:name="com.github.topcoder520.notenative.NoteNativeFileProvider"
                 android:authorities="${applicationId}.notenative.fileprovider"
                 android:exported="false"
                 android:grantUriPermissions="true">
@@ -27,6 +27,7 @@
             </provider>
         </config-file>
         <source-file src="src/android/NoteNativePlugin.java" target-dir="src/com/github/topcoder520/notenative" />
+        <source-file src="src/android/NoteNativeFileProvider.java" target-dir="src/com/github/topcoder520/notenative" />
         <source-file src="src/android/res/xml/note_native_file_paths.xml" target-dir="res/xml" />
     </platform>
 </plugin>

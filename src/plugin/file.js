@@ -12,16 +12,20 @@ function callNative(method, options) {
 }
 
 //寻找打开文件的app
-export function fileOpener(filepath, mimeType = '') {
+export function fileOpener(filepath, mimeType = '', displayName = '') {
     const info = getPathInfo(filepath);
     const mime = mimeType || info.mimeType || 'application/octet-stream';
-    return callNative('openFile', { uri: filepath, mime, title: '选择应用打开' });
+    const options = { uri: filepath, mime, title: '选择应用打开' };
+    if (displayName) options.displayName = displayName;
+    return callNative('openFile', options);
 }
 
-export function fileSharer(filepath, mimeType = '') {
+export function fileSharer(filepath, mimeType = '', displayName = '') {
     const info = getPathInfo(filepath);
     const mime = mimeType || info.mimeType || 'application/octet-stream';
-    return callNative('shareFile', { uri: filepath, mime, title: '分享附件' });
+    const options = { uri: filepath, mime, title: '分享附件' };
+    if (displayName) options.displayName = displayName;
+    return callNative('shareFile', options);
 }
 
 /**

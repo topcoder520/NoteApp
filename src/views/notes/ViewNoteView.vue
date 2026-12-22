@@ -263,16 +263,26 @@ export default {
                 if (!resource) throw new Error('附件不存在');
                 const path = `${window.cordova.file.dataDirectory}resources/${resource.relPath}`;
                 const mime = resource.mime || pending.mime || '';
+                const name = safeAttachmentName(resolveAttachmentName({
+                    fileName: pending.fileName,
+                    originalName: resource.originalName,
+                    relPath: resource.relPath,
+                }));
                 if (action?.name === '打开') {
-                    await fileOpener(path, mime);
+                    showLoadingToast('正在准备附件…');
+                    try {
+                        await fileOpener(path, mime, name);
+                    } finally {
+                        closeToast();
+                    }
                 } else if (action?.name === '分享') {
-                    await fileSharer(path, mime);
+                    showLoadingToast('正在准备附件…');
+                    try {
+                        await fileSharer(path, mime, name);
+                    } finally {
+                        closeToast();
+                    }
                 } else if (action?.name === '保存到下载') {
-                    const name = safeAttachmentName(resolveAttachmentName({
-                        fileName: pending.fileName,
-                        originalName: resource.originalName,
-                        relPath: resource.relPath,
-                    }));
                     showLoadingToast('正在保存附件…');
                     try {
                         const result = await saveFileToDownloads(path, name, mime);

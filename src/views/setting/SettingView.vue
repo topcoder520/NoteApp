@@ -481,7 +481,11 @@ export default {
             try {
                 const { exportManualBackup } = await import('@/app/backupManager.js');
                 const result = await exportManualBackup();
-                if (!result.cancelled) Toast.success('备份文件已保存');
+                if (result.cleanupFailed) {
+                    Toast.fail('备份已取消，但未完成的备份文件可能未删除，请检查保存位置');
+                } else if (!result.cancelled) {
+                    Toast.success('备份文件已保存');
+                }
             } catch (error) {
                 if (operationCancelRequested) {
                     Toast('已取消');

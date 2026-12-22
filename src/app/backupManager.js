@@ -235,6 +235,7 @@ export async function exportManualBackup() {
       return {
         name,
         cancelled: result?.cancelled === true,
+        cleanupFailed: result?.cleanupFailed === true,
         manifest: plan.manifest,
       };
     } finally {
@@ -253,6 +254,7 @@ export async function exportManualBackup() {
   return {
     name,
     cancelled: result?.cancelled === true,
+    cleanupFailed: result?.cleanupFailed === true,
     manifest: archive.manifest,
   };
 }

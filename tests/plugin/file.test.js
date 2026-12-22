@@ -25,6 +25,32 @@ describe('reader attachment native actions', () => {
       expect.any(Function),
       expect.any(Function),
     );
+
+    openFile.mockClear();
+    shareFile.mockClear();
+    await fileOpener('file:///data/resources/files/a.pdf', 'application/pdf', 'report.pdf');
+    await fileSharer('file:///data/resources/files/a.pdf', 'application/pdf', 'report.pdf');
+
+    expect(openFile).toHaveBeenCalledWith(
+      {
+        uri: 'file:///data/resources/files/a.pdf',
+        mime: 'application/pdf',
+        title: '选择应用打开',
+        displayName: 'report.pdf',
+      },
+      expect.any(Function),
+      expect.any(Function),
+    );
+    expect(shareFile).toHaveBeenCalledWith(
+      {
+        uri: 'file:///data/resources/files/a.pdf',
+        mime: 'application/pdf',
+        title: '分享附件',
+        displayName: 'report.pdf',
+      },
+      expect.any(Function),
+      expect.any(Function),
+    );
   });
 
   it('saves attachments to Downloads through MediaStore on Android 10+', async () => {
