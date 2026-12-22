@@ -14,7 +14,7 @@
             <van-cell title="从文件恢复" label="选择 ZIP 备份文件" is-link @click="onRestoreFromFile" />
             <van-cell title="从旧版备份恢复" label="选择旧版应用 ZIP，保留当前设置" is-link
                 @click="restoreFromLegacyFileWithConfirm" />
-            <van-cell title="从旧版文件夹恢复" label="选择旧版应用数据目录，保留当前设置" is-link
+            <van-cell title="从旧版文件夹恢复" label="自动识别旧版应用数据目录，保留当前设置" is-link
                 @click="restoreFromLegacyFolderWithConfirm" />
         </van-cell-group>
         <van-cell-group v-if="remoteRetryAvailable" inset class="repair-group">

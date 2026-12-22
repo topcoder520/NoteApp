@@ -28,6 +28,36 @@ function callNative(method, options) {
   });
 }
 
+function newLegacyToken() {
+  return `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+}
+
+function nativeLegacyImportAvailable() {
+  return typeof window.NoteNative?.extractLegacyDatabase === 'function'
+    && typeof window.NoteNative?.extractLegacyFiles === 'function';
+}
+
+function legacyExternalDatabasePath() {
+  const base = window.cordova?.file?.externalDataDirectory;
+  if (!base) return null;
+  const prefix = base.endsWith('/') ? base : `${base}/`;
+  return `${prefix}NoteDatabase.db`;
+}
+
+function legacyExternalDatabaseExists() {
+  const path = legacyExternalDatabasePath();
+  if (!path || typeof window.resolveLocalFileSystemURL !== 'function') {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    window.resolveLocalFileSystemURL(
+      path,
+      (entry) => resolve(Boolean(entry?.isFile)),
+      () => resolve(false),
+    );
+  });
+}
+
 function deleteSqliteDatabase(name) {
   return new Promise((resolve) => {
     try {
@@ -108,16 +138,13 @@ async function readLegacyTables(database, currentDb) {
   };
 }
 
-async function readLegacyDatabase(archive) {
-  const token = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
-  const cacheName = `legacy-import-${token}.db`;
-  const databaseName = `LegacyImport-${token}.db`;
+async function readLegacyDatabaseFromSource(sourcePath) {
+  const databaseName = `LegacyImport-${newLegacyToken()}.db`;
   let legacyDb = null;
   let databaseCopied = false;
   try {
-    await writeTempFile(cacheName, archive.databaseBytes, 'application/octet-stream');
     await callNative('copyFileToDatabase', {
-      sourcePath: tempFilePath(cacheName),
+      sourcePath,
       name: databaseName,
     });
     databaseCopied = true;
@@ -135,8 +162,103 @@ async function readLegacyDatabase(archive) {
     if (databaseCopied) {
       await deleteSqliteDatabase(databaseName);
     }
+  }
+}
+
+async function readLegacyDatabaseFromCache(cacheName) {
+  return readLegacyDatabaseFromSource(tempFilePath(cacheName));
+}
+
+async function readLegacyDatabase(archive) {
+  const cacheName = `legacy-import-${newLegacyToken()}.db`;
+  try {
+    await writeTempFile(cacheName, archive.databaseBytes, 'application/octet-stream');
+    return await readLegacyDatabaseFromCache(cacheName);
+  } finally {
     await removeTempFile(cacheName).catch(() => {});
   }
+}
+
+/**
+ * Streams the legacy database and file tree out of a ZIP already copied to the
+ * app cache. Files land in the old external directory because the existing
+ * v1 content conversion pipeline resolves attachments from there.
+ */
+export async function importLegacyArchiveFile(sourcePath) {
+  if (!nativeLegacyImportAvailable()) {
+    throw new Error('当前运行环境不支持旧版流式导入');
+  }
+  const databaseCacheName = `legacy-source-${newLegacyToken()}.db`;
+  try {
+    await callNative('extractLegacyDatabase', {
+      sourcePath,
+      databaseName: databaseCacheName,
+    });
+    const tables = await readLegacyDatabaseFromCache(databaseCacheName);
+
+    // Keep a current-format rollback snapshot before replacing any live data.
+    await runAutoBackup();
+
+    const extraction = await callNative('extractLegacyFiles', { sourcePath });
+    const context = getAppContext();
+    const oldResources = await context.db.query('SELECT "RelPath" FROM "resource"');
+    await replaceAllTables({
+      db: context.db,
+      lock: context.lock,
+      tables,
+    });
+    let removedResourceFiles = 0;
+    for (const row of oldResources) {
+      if (!row.RelPath) continue;
+      try {
+        await context.resourceStore.remove(row.RelPath);
+        removedResourceFiles += 1;
+      } catch {
+        // Best-effort cleanup; the database replacement has already succeeded.
+      }
+    }
+    return {
+      noteCount: tables.note.length,
+      categoryCount: tables.note_category.length,
+      fileCount: Number(extraction?.files) || 0,
+      removedResourceFiles,
+    };
+  } finally {
+    await removeTempFile(databaseCacheName).catch(() => {});
+  }
+}
+
+async function importLegacyExternalFolder() {
+  const databasePath = legacyExternalDatabasePath();
+  if (!databasePath) throw new Error('旧版应用数据目录不可用');
+  const tables = await readLegacyDatabaseFromSource(databasePath);
+
+  // Keep a current-format rollback snapshot before replacing any live data.
+  await runAutoBackup();
+
+  const context = getAppContext();
+  const oldResources = await context.db.query('SELECT "RelPath" FROM "resource"');
+  await replaceAllTables({
+    db: context.db,
+    lock: context.lock,
+    tables,
+  });
+  let removedResourceFiles = 0;
+  for (const row of oldResources) {
+    if (!row.RelPath) continue;
+    try {
+      await context.resourceStore.remove(row.RelPath);
+      removedResourceFiles += 1;
+    } catch {
+      // Best-effort cleanup; the database replacement has already succeeded.
+    }
+  }
+  return {
+    noteCount: tables.note.length,
+    categoryCount: tables.note_category.length,
+    fileCount: 0,
+    removedResourceFiles,
+  };
 }
 
 export async function importLegacyArchive(bytes) {
@@ -178,6 +300,20 @@ export async function importLegacyArchive(bytes) {
 export async function restoreLegacyBackup() {
   const files = getAppContext().platform?.backupFiles;
   if (!files) throw new Error('当前运行环境不支持旧版备份导入');
+  if (nativeLegacyImportAvailable() && typeof files.pickArchiveFile === 'function') {
+    const picked = await files.pickArchiveFile();
+    if (!picked) return { cancelled: true };
+    try {
+      const result = await importLegacyArchiveFile(picked.path);
+      return {
+        cancelled: false,
+        fileName: picked.name,
+        ...result,
+      };
+    } finally {
+      await files.removeCacheFile(picked.cacheName).catch(() => {});
+    }
+  }
   const picked = await files.pickArchive();
   if (!picked?.bytes) return { cancelled: true };
   const result = await importLegacyArchive(picked.bytes);
@@ -191,11 +327,20 @@ export async function restoreLegacyBackup() {
 export async function restoreLegacyFolder() {
   const files = getAppContext().platform?.backupFiles;
   if (!files) throw new Error('当前运行环境不支持旧版文件夹导入');
+  if (nativeLegacyImportAvailable() && await legacyExternalDatabaseExists()) {
+    const result = await importLegacyExternalFolder();
+    return {
+      cancelled: false,
+      fileName: '旧版应用数据目录',
+      ...result,
+    };
+  }
   const picked = await callNative('pickLegacyFolderZip', {});
   if (picked?.cancelled || !picked?.name) return { cancelled: true };
   try {
-    const bytes = await files.readCacheFile(picked.name);
-    const result = await importLegacyArchive(bytes);
+    const result = (nativeLegacyImportAvailable() && picked.path)
+      ? await importLegacyArchiveFile(picked.path)
+      : await importLegacyArchive(await files.readCacheFile(picked.name));
     return {
       cancelled: false,
       fileName: picked.name,

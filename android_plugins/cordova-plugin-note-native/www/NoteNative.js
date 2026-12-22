@@ -52,6 +52,12 @@ var NoteNative = {
     extractBackupResources: function (options, success, error) {
         exec(success, error, 'NoteNative', 'extractBackupResources', [options || {}]);
     },
+    extractLegacyDatabase: function (options, success, error) {
+        exec(success, error, 'NoteNative', 'extractLegacyDatabase', [options || {}]);
+    },
+    extractLegacyFiles: function (options, success, error) {
+        exec(success, error, 'NoteNative', 'extractLegacyFiles', [options || {}]);
+    },
     composeLongImage: function (options, success, error) {
         exec(success, error, 'NoteNative', 'composeLongImage', [options || {}]);
     },

@@ -53,6 +53,7 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 - 旧数据库准备与受限文件读取（`prepareLegacyDatabase`、`readFileBase64`、`importLegacyFile` 原生流式直写）
 - 旧 file 源 localStorage 读取（`readLegacyOriginStorage`，用于安全源切换后迁移 UI 状态）
 - 备份文件导出/导入（`exportFile`、`copyContentUriToCache`）及原生流式 ZIP 构建/提取（`buildBackupArchive`、`extractBackupMetadata`、`extractBackupResources`）
+- 旧版 ZIP 导入的流式数据库/附件提取（`extractLegacyDatabase`、`extractLegacyFiles`）
 - 旧版数据库临时导入（`copyFileToDatabase`）
 - 长截图合成/PDF/媒体库保存（`composeLongImage`、`createPdfFromImages`、`saveFileToMediaStore`）
 - SAF 文件/文件夹选择（`pickFiles`、`pickLegacyFolderZip`）
@@ -79,6 +80,7 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 - 已在 Android 10 真机（HUAWEI YAL-AL10）上用旧签名做了一次保留数据的 1.0.0→2.0.0 升级验证：`note` 表 892 条（858 条笔记 + 34 个知识库）、115 个分类保留，内部数据库迁移到 v2，旧内容转换最终全部完成；设备当前装着旧签名的可调试 2.0 测试版，正式发布前必须轮换密钥。
 - 真机升级暴露出旧附件 base64 迁移 OOM；已将桥接 base64 上限降到 16 MiB、为大文件回退路径加保护并新增测试，修复后应用在真机稳定运行且迁移完成；随后新增原生流式直写、资源登记与后台占位修复，已恢复 66.9/27.8/33.6/108.5 MB 旧附件，并修复 6 个 0 字节资源文件；该轮资源完整性审计 1030 行/1030 文件、无大小不一致。
 - 真机 1.2 GB 数据已通过原生流式 ZIP 备份/恢复验证：手动备份生成 1.265 GB/1070 个条目的 ZIP；从文件恢复和自动备份恢复均通过，恢复前会生成当前数据的自动回滚快照。恢复后 5 张表与备份逐行一致、1068 个资源文件与数据库路径/大小匹配；测试快照已清理。大备份进度/取消 UI 与 7 份自动备份（约 8.8 GB）的存储策略仍待做。
+- 旧版备份/文件夹导入已改为原生流式提取，并优先自动识别旧版 `externalDataDirectory`；1.14 GB ZIP 和约 1.0 GB 旧数据目录已在 Android 10 真机验证不再 OOM/触发容量上限。验证后已恢复当前数据。
 - 新建/编辑笔记页支持通过分类选择器把笔记放入知识库或知识库下的分类，未选择时保存为“未分类”。
 - 笔记删除已改为写 `DeletedAt` 的软删除，完成状态继续由 `State` 表示；设置页“已完成/回收站”可恢复或永久删除，软删除期间资源引用保留。
 - TabBar 可见性由路由 `meta.hideTabBar` 控制，旧的 `SelectTabBar` Vuex 状态和生命周期调用已移除；搜索 E2E 已验证可加载超过第一页。

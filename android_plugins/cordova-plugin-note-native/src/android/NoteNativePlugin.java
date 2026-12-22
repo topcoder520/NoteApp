@@ -58,11 +58,13 @@ import java.net.URL;
 import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Enumeration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
@@ -82,7 +84,8 @@ public class NoteNativePlugin extends CordovaPlugin {
     private static final int REQUEST_PICK_LEGACY_FOLDER = 0x4E43;
     private static final int MAX_LEGACY_FOLDER_FILES = 20000;
     private static final int MAX_LEGACY_FOLDER_DEPTH = 32;
-    private static final long MAX_LEGACY_FOLDER_BYTES = 512L * 1024L * 1024L;
+    private static final long MAX_LEGACY_FOLDER_BYTES = 4L * 1024L * 1024L * 1024L;
+    private static final long MAX_LEGACY_EXTRACT_BYTES = 4L * 1024L * 1024L * 1024L;
     private static final long MAX_BACKUP_METADATA_BYTES = 512L * 1024L * 1024L;
     private CallbackContext pickFilesCallback;
     private CallbackContext exportFileCallback;
@@ -158,6 +161,14 @@ public class NoteNativePlugin extends CordovaPlugin {
         }
         if ("extractBackupResources".equals(action)) {
             extractBackupResources(args.optJSONObject(0), callbackContext);
+            return true;
+        }
+        if ("extractLegacyDatabase".equals(action)) {
+            extractLegacyDatabase(args.optJSONObject(0), callbackContext);
+            return true;
+        }
+        if ("extractLegacyFiles".equals(action)) {
+            extractLegacyFiles(args.optJSONObject(0), callbackContext);
             return true;
         }
         if ("composeLongImage".equals(action)) {
@@ -979,6 +990,189 @@ public class NoteNativePlugin extends CordovaPlugin {
             } catch (Exception error) {
                 if (temp != null) temp.delete();
                 callbackContext.error("extractBackupResources failed: " + error.getMessage());
+            } finally {
+                if (temp != null) temp.delete();
+            }
+        });
+    }
+
+    private static final class LegacyZipInfo {
+        final String databaseName;
+        final ZipEntry databaseEntry;
+        final String rootPrefix;
+        final Map<String, ZipEntry> files;
+
+        LegacyZipInfo(
+                String databaseName,
+                ZipEntry databaseEntry,
+                String rootPrefix,
+                Map<String, ZipEntry> files) {
+            this.databaseName = databaseName;
+            this.databaseEntry = databaseEntry;
+            this.rootPrefix = rootPrefix;
+            this.files = files;
+        }
+    }
+
+    private static String normalizeLegacyZipName(String raw) {
+        String name = raw == null ? "" : raw.replace('\\', '/');
+        while (name.startsWith("./")) name = name.substring(2);
+        return name;
+    }
+
+    private static boolean isSafeLegacyZipPath(String path) {
+        if (path == null || path.isEmpty()) return false;
+        if (path.startsWith("/") || path.contains("\\") || path.indexOf('\0') >= 0) return false;
+        String[] parts = path.split("/", -1);
+        for (String part : parts) {
+            if (part.isEmpty() || ".".equals(part) || "..".equals(part)) return false;
+        }
+        return true;
+    }
+
+    private static boolean isLegacySidecar(String baseName, String databaseBase) {
+        String base = baseName == null ? "" : baseName.toLowerCase(Locale.ROOT);
+        String db = databaseBase == null ? "" : databaseBase.toLowerCase(Locale.ROOT);
+        return base.equals(db + "-wal") || base.equals(db + "-shm");
+    }
+
+    private LegacyZipInfo findLegacyZipInfo(ZipFile zip) throws IOException {
+        Map<String, ZipEntry> entries = new HashMap<>();
+        Enumeration<? extends ZipEntry> enumeration = zip.entries();
+        while (enumeration.hasMoreElements()) {
+            ZipEntry entry = enumeration.nextElement();
+            if (entry.isDirectory()) continue;
+            String name = normalizeLegacyZipName(entry.getName());
+            if (name.isEmpty() || name.endsWith("/")) continue;
+            entries.put(name, entry);
+        }
+        String databaseName = null;
+        int databaseCount = 0;
+        for (String name : entries.keySet()) {
+            String base = name.substring(name.lastIndexOf('/') + 1);
+            if ("notedatabase.db".equals(base.toLowerCase(Locale.ROOT))) {
+                databaseCount += 1;
+                databaseName = name;
+            }
+        }
+        if (databaseCount == 0) throw new IOException("Legacy NoteDatabase.db not found");
+        if (databaseCount > 1) throw new IOException("Multiple legacy NoteDatabase.db files");
+        if (databaseName == null || !isSafeLegacyZipPath(databaseName)) {
+            throw new IOException("Invalid legacy database path");
+        }
+        ZipEntry databaseEntry = entries.get(databaseName);
+        if (databaseEntry == null) throw new IOException("Legacy database entry not found");
+        String rootPrefix = databaseName.substring(0, databaseName.lastIndexOf('/') + 1);
+        return new LegacyZipInfo(databaseName, databaseEntry, rootPrefix, entries);
+    }
+
+    private void extractLegacyDatabase(JSONObject options, CallbackContext callbackContext) {
+        cordova.getThreadPool().execute(() -> {
+            File target = null;
+            try {
+                if (options == null) throw new IOException("Missing legacy import options");
+                File source = localBackupSourceFile(options.optString("sourcePath", ""));
+                String databaseName = safeCacheName(options.optString("databaseName", ""));
+                File cacheDir = cordova.getActivity().getCacheDir();
+                target = childFile(cacheDir, databaseName);
+                JSONObject result = new JSONObject();
+                try (ZipFile zip = new ZipFile(source)) {
+                    LegacyZipInfo info = findLegacyZipInfo(zip);
+                    if (info.databaseEntry.getSize() == 0) {
+                        throw new IOException("Legacy database is empty");
+                    }
+                    try (InputStream input = zip.getInputStream(info.databaseEntry)) {
+                        writeLimitedEntry(input, target, MAX_BACKUP_METADATA_BYTES);
+                    }
+                    result.put("databaseName", databaseName);
+                    result.put("databaseEntry", info.databaseName);
+                    result.put("rootPrefix", info.rootPrefix);
+                }
+                if (!target.isFile() || target.length() == 0) {
+                    throw new IOException("Legacy database is empty");
+                }
+                result.put("databaseSize", target.length());
+                callbackContext.success(result);
+            } catch (Exception error) {
+                if (target != null) target.delete();
+                callbackContext.error("extractLegacyDatabase failed: " + error.getMessage());
+            }
+        });
+    }
+
+    private void extractLegacyFiles(JSONObject options, CallbackContext callbackContext) {
+        cordova.getThreadPool().execute(() -> {
+            File temp = null;
+            try {
+                if (options == null) throw new IOException("Missing legacy import options");
+                File source = localBackupSourceFile(options.optString("sourcePath", ""));
+                File externalRoot = cordova.getActivity().getExternalFilesDir(null);
+                if (externalRoot == null) throw new IOException("External files directory is unavailable");
+                File canonicalRoot = externalRoot.getCanonicalFile();
+                if (!canonicalRoot.isDirectory() && !canonicalRoot.mkdirs()) {
+                    throw new IOException("Unable to create external files directory");
+                }
+                int fileCount = 0;
+                long totalBytes = 0;
+                try (ZipFile zip = new ZipFile(source)) {
+                    LegacyZipInfo info = findLegacyZipInfo(zip);
+                    String databaseBase = info.databaseName.substring(
+                            info.databaseName.lastIndexOf('/') + 1);
+                    for (Map.Entry<String, ZipEntry> item : info.files.entrySet()) {
+                        String name = item.getKey();
+                        ZipEntry entry = item.getValue();
+                        if (name.equals(info.databaseName)) continue;
+                        if (!name.startsWith(info.rootPrefix)) continue;
+                        String relPath = name.substring(info.rootPrefix.length());
+                        if (relPath.isEmpty()) continue;
+                        if (relPath.startsWith("__MACOSX/")) continue;
+                        if ("__MACOSX".equals(relPath)) continue;
+                        String baseName = relPath.substring(relPath.lastIndexOf('/') + 1);
+                        if (".DS_Store".equals(baseName)) continue;
+                        if (isLegacySidecar(baseName, databaseBase)) continue;
+                        if (!isSafeLegacyZipPath(relPath)) {
+                            throw new IOException("Invalid legacy file path");
+                        }
+                        if (fileCount >= MAX_LEGACY_FOLDER_FILES) {
+                            throw new IOException("Legacy backup contains too many files");
+                        }
+                        File target = new File(canonicalRoot, relPath).getCanonicalFile();
+                        if (!isUnderDirectory(target, canonicalRoot)) {
+                            throw new IOException("Invalid legacy file path");
+                        }
+                        File parent = target.getParentFile();
+                        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                            throw new IOException("Unable to create legacy directory");
+                        }
+                        temp = File.createTempFile("legacy-", ".tmp", parent);
+                        try (InputStream input = zip.getInputStream(entry);
+                             OutputStream output = new BufferedOutputStream(
+                                     new FileOutputStream(temp))) {
+                            if (input == null) {
+                                throw new IOException("Unable to read legacy file: " + relPath);
+                            }
+                            byte[] buffer = new byte[COPY_BUFFER_SIZE];
+                            int read;
+                            while ((read = input.read(buffer)) != -1) {
+                                totalBytes += read;
+                                if (totalBytes > MAX_LEGACY_EXTRACT_BYTES) {
+                                    throw new IOException("Legacy backup is too large");
+                                }
+                                output.write(buffer, 0, read);
+                            }
+                        }
+                        replaceWithTempFile(temp, target);
+                        temp = null;
+                        fileCount += 1;
+                    }
+                }
+                JSONObject result = new JSONObject();
+                result.put("files", fileCount);
+                result.put("bytes", totalBytes);
+                callbackContext.success(result);
+            } catch (Exception error) {
+                if (temp != null) temp.delete();
+                callbackContext.error("extractLegacyFiles failed: " + error.getMessage());
             } finally {
                 if (temp != null) temp.delete();
             }
