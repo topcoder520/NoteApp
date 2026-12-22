@@ -20,6 +20,48 @@ test('renders the Tiptap editor and applies formatting from the toolbar', async 
   expect(pageErrors).toEqual([]);
 });
 
+test('shows list markers and applies one of several text colors', async ({ page }) => {
+  await page.goto('/tests/fixtures/editor-harness.html');
+  const editor = page.locator('.note-editor-content');
+  await expect(editor).toBeVisible();
+
+  await page.evaluate(() => {
+    const current = window.__noteEditor.getEditor();
+    current.commands.setContent('<p>列表文字</p>', { emitUpdate: false });
+    current.commands.focus();
+    current.commands.selectAll();
+  });
+  await page.getByTitle('无序列表').click();
+  const bulletList = editor.locator('ul').first();
+  await expect(bulletList).toBeVisible();
+  expect(await bulletList.evaluate((el) => getComputedStyle(el).listStyleType)).toBe('disc');
+
+  await page.evaluate(() => {
+    const current = window.__noteEditor.getEditor();
+    current.commands.setContent('<p>列表文字</p>', { emitUpdate: false });
+    current.commands.focus();
+    current.commands.selectAll();
+  });
+  await page.getByTitle('有序列表').click();
+  const orderedList = editor.locator('ol').first();
+  await expect(orderedList).toBeVisible();
+  expect(await orderedList.evaluate((el) => getComputedStyle(el).listStyleType)).toBe('decimal');
+
+  await page.evaluate(() => {
+    const current = window.__noteEditor.getEditor();
+    current.commands.setContent('<p>彩色文字</p>', { emitUpdate: false });
+    current.commands.focus();
+    current.commands.selectAll();
+  });
+  await page.getByTitle('文字颜色').click();
+  const colors = page.locator('.color-option');
+  await expect(colors).toHaveCount(12);
+  await page.locator('.color-option[aria-label="蓝色"]').click();
+  await expect(editor.locator('span[style*="color"]')).toContainText('彩色文字');
+  expect(await editor.locator('span[style*="color"]').evaluate((el) => getComputedStyle(el).color))
+    .toBe('rgb(58, 102, 168)');
+});
+
 const ONE_PIXEL_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2n0sAAAAASUVORK5CYII=',
   'base64',

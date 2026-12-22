@@ -64,6 +64,14 @@ export default {
       );
     };
 
+    const scheduleBackupCheck = () => {
+      import('@/app/backupScheduler.js')
+        .then(({ scheduleAutoBackupIfNeeded }) => scheduleAutoBackupIfNeeded())
+        .catch((error) => {
+          console.warn('Unable to schedule automatic backup', error);
+        });
+    };
+
     const startApp = async () => {
       if (started) return;
       started = true;
@@ -75,11 +83,7 @@ export default {
         scheduleLegacyPlaceholderRepairIfNeeded().catch((error) => {
           console.warn('Unable to inspect legacy placeholder resources', error);
         });
-        import('@/app/backupScheduler.js')
-          .then(({ scheduleAutoBackupIfNeeded }) => scheduleAutoBackupIfNeeded())
-          .catch((error) => {
-            console.warn('Unable to schedule automatic backup', error);
-          });
+        scheduleBackupCheck();
         import('@/app/resourceGcScheduler.js')
           .then(({ scheduleResourceGcIfNeeded }) => scheduleResourceGcIfNeeded())
           .catch((error) => {
@@ -117,19 +121,24 @@ export default {
       const since = backgroundedAt;
       backgroundedAt = 0;
       if (authInFlight || appLocked.value || !since) return;
-      if (!isRelockRequired({
+      if (isRelockRequired({
         backgroundedAt: since,
         resumedAt: Date.now(),
         graceMs: APP_LOCK_GRACE_MS,
-      })) return;
-      try {
-        if (!(await readLockEnabled())) return;
-      } catch (error) {
-        console.warn('Unable to read app lock setting on resume', error);
-        return;
+      })) {
+        let relock;
+        try {
+          relock = await readLockEnabled();
+        } catch (error) {
+          console.warn('Unable to read app lock setting on resume', error);
+          return;
+        }
+        if (relock) {
+          appLocked.value = true;
+          await unlock();
+        }
       }
-      appLocked.value = true;
-      await unlock();
+      if (started && !appLocked.value) scheduleBackupCheck();
     };
 
     // 数据库已在 bootstrapApp() 中完成打开和迁移，这里只处理启动门禁与首屏路由。

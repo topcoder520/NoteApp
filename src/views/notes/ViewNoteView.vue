@@ -31,6 +31,9 @@
     <van-action-sheet v-model:show="showAttachmentSheet" @select="onSelectAttachmentAction"
         :actions="attachmentActions" :description="attachmentTitle" cancel-text="取消"
         close-on-click-action />
+    <van-action-sheet v-model:show="showImageSheet" @select="onSelectImageAction"
+        :actions="imageActions" description="图片操作" cancel-text="取消"
+        close-on-click-action />
     <van-popup v-model:show="showRightMenu" position="right" :style="{ width: '80%', height: '100%' }">
         <p class="menutitle">{{ categoryName }}</p>
         <div class="menubox" ref="menuRef">
@@ -76,6 +79,7 @@ import {
     resolveAttachmentName,
     safeAttachmentName,
 } from '@/app/readerAttachmentActions.js';
+import { readerImageActions } from '@/app/readerImageActions.js';
 
 import NoteReader from '@/components/NoteReader.vue';
 
@@ -215,16 +219,89 @@ export default {
             }
         };
 
-        const openReaderImage = ({ resourceId }) => {
+        const showImageSheet = ref(false);
+        const imageActions = ref([]);
+        let pendingImage = null;
+
+        const openImageActions = (resourceId, alt = '') => {
+            if (getAppContext().platform.kind !== 'cordova') return;
+            pendingImage = { resourceId, alt };
+            imageActions.value = readerImageActions(true);
+            showImageSheet.value = true;
+        };
+
+        const previewReaderImage = (resourceId) => {
             const images = Array.from(
                 document.querySelectorAll('.note-reader img[data-resource-id][src]'),
             );
-            const urls = images.map((image) => image.getAttribute('src'));
-            if (urls.length === 0) return;
-            const index = images.findIndex(
+            const previewItems = images.map((image) => ({
+                src: image.getAttribute('src'),
+                resourceId: image.getAttribute('data-resource-id'),
+                alt: image.getAttribute('alt') || '',
+            }));
+            if (previewItems.length === 0) return;
+            const foundIndex = images.findIndex(
                 (image) => image.getAttribute('data-resource-id') === String(resourceId),
             );
-            showImagePreview({ images: urls, startPosition: index < 0 ? 0 : index });
+            const selectedIndex = foundIndex < 0 ? 0 : foundIndex;
+            showImagePreview({
+                images: previewItems.map((item) => item.src),
+                startPosition: selectedIndex,
+                onLongPress: (event) => {
+                    const index = Number.isInteger(event?.index) ? event.index : selectedIndex;
+                    const item = previewItems[index] || previewItems[selectedIndex];
+                    if (item) openImageActions(item.resourceId, item.alt);
+                },
+            });
+        };
+
+        const openReaderImage = ({ resourceId }) => {
+            previewReaderImage(resourceId);
+        };
+
+        const onSelectImageAction = async (action) => {
+            showImageSheet.value = false;
+            const pending = pendingImage;
+            if (!pending) return;
+            try {
+                const resource = await getServices().resources.getResource(pending.resourceId);
+                if (!resource) throw new Error('图片不存在');
+                const path = `${window.cordova.file.dataDirectory}resources/${resource.relPath}`;
+                const mime = resource.mime || 'image/jpeg';
+                const name = safeAttachmentName(resolveAttachmentName({
+                    fileName: pending.alt,
+                    originalName: resource.originalName,
+                    relPath: resource.relPath,
+                }));
+                if (action?.name === '分享图片') {
+                    showLoadingToast('正在准备图片…');
+                    try {
+                        await fileSharer(path, mime, name);
+                    } finally {
+                        closeToast();
+                    }
+                } else if (action?.name === '保存到下载') {
+                    showLoadingToast('正在保存图片…');
+                    try {
+                        const result = await saveFileToDownloads(path, name, mime);
+                        closeToast();
+                        if (result?.cancelled) {
+                            Toast('已取消');
+                        } else if (result?.via === 'mediaStore') {
+                            Toast.success(
+                                `图片已保存到 ${result.relativePath || 'Download/NoteApp'}/${result.name || name}`,
+                            );
+                        } else {
+                            Toast.success('图片已保存');
+                        }
+                    } catch (error) {
+                        closeToast();
+                        throw error;
+                    }
+                }
+            } catch (error) {
+                Toast.fail(`图片操作失败：${error?.message || error}`);
+            }
         };
 
         const showAttachmentSheet = ref(false);
@@ -562,6 +639,9 @@ export default {
             attachmentActions,
             attachmentTitle,
             onSelectAttachmentAction,
+            showImageSheet,
+            imageActions,
+            onSelectImageAction,
             selectSheet,
             noteContent,
 

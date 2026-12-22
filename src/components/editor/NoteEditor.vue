@@ -32,7 +32,7 @@
       <button type="button" class="tb-btn tb-text tb-italic" title="斜体" aria-label="斜体" :class="{ active: toolbar.italic }" @click="toggleItalic">I</button>
       <button type="button" class="tb-btn tb-text tb-underline" title="下划线" aria-label="下划线" :class="{ active: toolbar.underline }" @click="toggleUnderline">U</button>
       <button type="button" class="tb-btn tb-text tb-strike" title="删除线" aria-label="删除线" :class="{ active: toolbar.strike }" @click="toggleStrike">S</button>
-      <button type="button" class="tb-btn tb-text tb-color" title="文字颜色" aria-label="文字颜色" :class="{ active: toolbar.color }" @click="toggleColor">A</button>
+      <button type="button" class="tb-btn tb-text tb-color" title="文字颜色" aria-label="文字颜色" aria-haspopup="dialog" :class="{ active: toolbar.color }" @click="openColorPalette">A</button>
       <button type="button" class="tb-btn tb-text tb-highlight" title="背景高亮" aria-label="背景高亮" :class="{ active: toolbar.highlight }" @click="toggleHighlight">A</button>
       <button type="button" class="tb-btn" title="无序列表" aria-label="无序列表" :class="{ active: toolbar.bulletList }" @click="toggleBulletList">•</button>
       <button type="button" class="tb-btn tb-text" title="有序列表" aria-label="有序列表" :class="{ active: toolbar.orderedList }" @click="toggleOrderedList">1.</button>
@@ -79,6 +79,28 @@
           <button type="button" class="link-panel-btn" @click="showRemoteImagePanel = false">取消</button>
           <button type="button" class="link-panel-btn primary" @click="insertRemoteImage">确定</button>
         </div>
+      </div>
+    </VanPopup>
+
+    <VanPopup v-model:show="showColorPalette" position="bottom" round teleport="body">
+      <div class="color-panel">
+        <div class="link-panel-title">文字颜色</div>
+        <div class="color-grid" role="group" aria-label="选择文字颜色">
+          <button
+            v-for="color in TEXT_COLORS"
+            :key="color.name"
+            type="button"
+            class="color-option"
+            :class="{ selected: toolbar.colorValue === color.value }"
+            :aria-label="color.name"
+            :aria-pressed="toolbar.colorValue === color.value"
+            @click="applyTextColor(color.value)"
+          >
+            <span class="color-swatch" :style="{ color: color.value || 'var(--text-primary)' }">A</span>
+            <span class="color-name">{{ color.name }}</span>
+          </button>
+        </div>
+        <p class="color-panel-hint">选中文字后选择颜色；“默认”会清除文字颜色。</p>
       </div>
     </VanPopup>
 
@@ -155,7 +177,20 @@ import { getAppContext } from '@/app/context.js';
 import { Toast } from '@/util/toast';
 import { handleEditorPaste } from './pasteMedia.js';
 
-const TEXT_COLOR = '#C4927A';
+const TEXT_COLORS = [
+  { name: '默认', value: '' },
+  { name: '暖棕', value: '#c4927a' },
+  { name: '红色', value: '#c0392b' },
+  { name: '橙色', value: '#d9742b' },
+  { name: '琥珀', value: '#b7860b' },
+  { name: '绿色', value: '#3e7d4e' },
+  { name: '青色', value: '#2a7f86' },
+  { name: '蓝色', value: '#3a66a8' },
+  { name: '紫色', value: '#7d4e9e' },
+  { name: '棕色', value: '#7a5a3a' },
+  { name: '灰色', value: '#777777' },
+  { name: '黑色', value: '#222222' },
+];
 const HIGHLIGHT_COLOR = '#8B9E8B';
 const LINK_PATTERN = /^(?:https?:\/\/[^\s]+|mailto:[^\s]+|tel:[+0-9][0-9\s-]*|appnote:Id=\d+)$/i;
 
@@ -179,6 +214,7 @@ const toolbar = reactive({
   blockquote: false,
   link: false,
   color: false,
+  colorValue: '',
   highlight: false,
   inTable: false,
   canUndo: false,
@@ -189,6 +225,7 @@ const showMoreSheet = ref(false);
 const showInsertSheet = ref(false);
 const showRemoteImagePanel = ref(false);
 const remoteImageUrl = ref('');
+const showColorPalette = ref(false);
 const showNotePicker = ref(false);
 const notePickerKeyword = ref('');
 const notePickerItems = ref([]);
@@ -213,7 +250,8 @@ function syncToolbar(editor) {
   toolbar.taskList = editor.isActive('taskList');
   toolbar.blockquote = editor.isActive('blockquote');
   toolbar.link = editor.isActive('link');
-  toolbar.color = editor.isActive('textStyle', { color: TEXT_COLOR });
+  toolbar.colorValue = normalizeColor(editor.getAttributes('textStyle').color);
+  toolbar.color = Boolean(toolbar.colorValue);
   toolbar.highlight = editor.isActive('highlight', { color: HIGHLIGHT_COLOR });
   toolbar.inTable = editor.isActive('table');
   toolbar.canUndo = editor.can().chain().undo().run();
@@ -322,8 +360,21 @@ function toggleBlockquote() {
   run((chain) => chain.toggleBlockquote());
 }
 
-function toggleColor() {
-  run((chain) => (toolbar.color ? chain.unsetColor() : chain.setColor(TEXT_COLOR)));
+function normalizeColor(value) {
+  const color = String(value || '').trim().toLowerCase();
+  const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/.exec(color);
+  if (!rgb) return color;
+  return `#${rgb.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function openColorPalette() {
+  if (!editor.value) return;
+  showColorPalette.value = true;
+}
+
+function applyTextColor(color) {
+  run((chain) => (color ? chain.setColor(color) : chain.unsetColor()));
+  showColorPalette.value = false;
 }
 
 function toggleHighlight() {
@@ -701,6 +752,59 @@ defineExpose({
 
 .tb-highlight {
   background: var(--accent-light);
+}
+
+.color-panel {
+  padding: 18px 18px 22px;
+  background: var(--bg-card);
+}
+
+.color-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.color-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-input);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.2;
+
+  &.selected {
+    border-color: var(--accent);
+    background: var(--accent-light);
+    color: var(--accent-dark);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+}
+
+.color-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border-input);
+  border-radius: 50%;
+  background: var(--bg-card);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.color-panel-hint {
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .link-panel {

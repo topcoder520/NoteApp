@@ -4,6 +4,7 @@ import {
   resolveAttachmentName,
   safeAttachmentName,
 } from '../../src/app/readerAttachmentActions.js';
+import { readerImageActions } from '../../src/app/readerImageActions.js';
 
 describe('reader attachment actions', () => {
   it('resolves a display/download name from resource metadata', () => {
@@ -30,5 +31,11 @@ describe('reader attachment actions', () => {
     expect(readerAttachmentActions(true).map((action) => action.name))
       .toEqual(['打开', '分享', '保存到下载']);
     expect(readerAttachmentActions(false)).toEqual([]);
+  });
+
+  it('offers image download/share actions for the long-press menu', () => {
+    expect(readerImageActions(true).map((action) => action.name))
+      .toEqual(['保存到下载', '分享图片']);
+    expect(readerImageActions(false)).toEqual([]);
   });
 });

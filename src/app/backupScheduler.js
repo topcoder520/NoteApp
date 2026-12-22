@@ -1,15 +1,17 @@
 import { getAppContext } from './context.js';
 
-let scheduled = false;
+let timer = null;
+let checking = false;
 
 /**
- * Runs the one-per-day check after the main UI is ready. This is deliberately
- * not a background service: it only runs while the app is open.
+ * Runs the one-per-day check after startup or an app resume. This is
+ * deliberately not a background service: it only runs while the app is open.
  */
 export function scheduleAutoBackupIfNeeded() {
-  if (scheduled) return;
-  scheduled = true;
-  setTimeout(async () => {
+  if (timer != null || checking) return;
+  timer = setTimeout(async () => {
+    timer = null;
+    checking = true;
     try {
       const context = getAppContext();
       if (context.platform.kind !== 'cordova') return;
@@ -19,6 +21,8 @@ export function scheduleAutoBackupIfNeeded() {
       await autoBackupIfDue();
     } catch (error) {
       console.warn('Auto backup skipped', error);
+    } finally {
+      checking = false;
     }
   }, 3000);
 }
