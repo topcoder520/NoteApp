@@ -4,10 +4,22 @@ import {
   writeTempFile,
 } from '@/platform/cordova/cordovaTempFiles.js';
 
-const MAX_SEGMENT_HEIGHT_PX = 1200;
+const MIN_SEGMENT_HEIGHT_PX = 1200;
+const MAX_SEGMENT_HEIGHT_PX = 2400;
+const MAX_SEGMENT_PIXELS = 4_000_000;
 const MAX_LONG_IMAGE_PIXELS = 16_000_000;
 const MIN_LONG_IMAGE_SCALE = 0.75;
 const MAX_CAPTURE_SCALE = 2;
+
+export function resolveSegmentHeight(width, scale) {
+  const pixelLimited = Math.floor(
+    MAX_SEGMENT_PIXELS / Math.max(1, width * scale * scale),
+  );
+  return Math.max(
+    MIN_SEGMENT_HEIGHT_PX,
+    Math.min(MAX_SEGMENT_HEIGHT_PX, pixelLimited),
+  );
+}
 
 function callNative(method, options) {
   return new Promise((resolve, reject) => {
@@ -80,20 +92,21 @@ async function captureSegments(element, format, onProgress) {
     }
   }
 
-  const total = Math.max(1, Math.ceil(height / MAX_SEGMENT_HEIGHT_PX));
+  const segmentHeight = resolveSegmentHeight(width, scale);
+  const total = Math.max(1, Math.ceil(height / segmentHeight));
   emitProgress(onProgress, { phase: 'prepare', completed: 0, total, format });
   const token = `noteshot-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   const segments = [];
   try {
     let index = 0;
-    for (let y = 0; y < height; y += MAX_SEGMENT_HEIGHT_PX) {
-      const segmentHeight = Math.min(MAX_SEGMENT_HEIGHT_PX, height - y);
+    for (let y = 0; y < height; y += segmentHeight) {
+      const currentHeight = Math.min(segmentHeight, height - y);
       const canvas = await html2canvas(element, {
         scale,
         x: 0,
         y,
         width,
-        height: segmentHeight,
+        height: currentHeight,
         backgroundColor: '#ffffff',
         useCORS: true,
         allowTaint: false,

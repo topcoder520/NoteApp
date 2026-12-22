@@ -74,7 +74,8 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 - 已在 API 37 x86_64 16 KB 页模拟器（`getconf PAGE_SIZE=16384`）上完成运行时验证：Debug APK 安装启动正常、`libsqlc-ndk-native-driver.so` 成功加载、SQLite 读写与笔记持久化通过；arm64 16 KB 真机尚未覆盖。
 - 设置页新增“重试旧网页图片”：对旧远程图片走 HTTPS 下载（HTTP 源地址先尝试 HTTPS）。首轮把远程图片占位 115 降到 5、补全 110 个元素；后续在当前数据上补充重试又补回 3 张（runoob/xhscdn/fx361）。当前仍剩 5 个远程图片元素（3 个 URL：mp.weixin 404 ×3、leavescn HTTPS→HTTP、runjian 403）和 4 个 local/png.jpg 占位；当前资源 1066 行/1066 文件一致，旧 APK 等 7 个本地附件源文件缺失。
 - 长截图/PDF（MediaStore + SAF 回退）已实现，旧截图和权限插件已移除；旧版应用 ZIP 和文件夹导入、资源 GC 调度、恢复后资源清理（含无数据行历史孤儿文件）均已实现。
-- 长截图导出支持分段渲染/合成/保存进度覆盖层，进度文案和插件行为有单元测试；压力场景耗时仍可后续优化。
+- 长截图导出支持分段渲染/合成/保存进度覆盖层，进度文案和插件行为有单元测试；分段高度已改为 1200–2400 CSS px 自适应并限制每段约 4M 像素（`resolveSegmentHeight`）。Android 10 临时 30 节/10934px 笔记真机验证：10 段 5.69 秒→5 段 3.43 秒，输出均为 640×21868 JPEG。
+- 长笔记阅读器渲染已改为 DOMPurify 直接输出 `DocumentFragment` 并由 `NoteReader` 单次挂载，避免二次 HTML 解析；本地 jsdom 519 KB/20,000 元素微基准约 693→499 ms，真机最长笔记（Id=1002，约 587 KB）从路由到内容就绪约 1.94 秒。Worker 粘贴清洗经评估不实施（该 500 KB 文本粘贴基准由 ProseMirror 主线程解析主导，且 DOMPurify 依赖 DOM）；保留现有主线程粘贴处理。
 - 应用内 ZIP 备份/恢复已落地：`src/core/backup/`、`src/app/backupManager.js`、`src/app/backupScheduler.js`；Cordova 自动备份保留 7 份、24 小时检查，设置页支持手动导出/导入、自动备份恢复、旧版应用 ZIP/文件夹导入；普通备份恢复前会先创建回滚快照，并支持把 v1 表结构备份转换为当前 schema；已压缩 MIME 资源备份时不做二次 deflate。自动备份另有总容量上限（默认 4 GiB，可在设置页选择保留份数 1–7 和空间上限 2/4/8 GB 或“不限”），超额时清理最旧自动备份并始终保留最新一份；手动/旧版备份不受影响。
 - 启动后约 8 秒会调度资源 GC（24 小时一次、保留 24 小时、清理无引用资源行及其文件，并扫描无数据行的存储孤儿文件）；恢复/旧版导入后会清理旧数据库跟踪的资源文件，删除失败的资源行可在后续 GC 重试。
 - 应用锁在启动前先显示全屏门禁，验证失败/取消时保持锁屏并提供重试/退出；Cordova 后台停留超过 30 秒会在恢复时重新验证。API 37 模拟器已验证设备凭据/虚拟指纹启动解锁和后台 30 秒重入；截屏与最近任务保护通过原生 `FLAG_SECURE` 实现，启动和设置开关联动，真机已验证防截屏、最近任务隐藏和开关切换；用户已确认应用锁开启后的真机启动解锁/后台重入完整链路验证完成。
@@ -92,7 +93,7 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 - 已清理未使用的路由出口、全局组件和死删除逻辑，列表 key 使用业务 `Id`；架构文档 P0/P1/P2 状态表已同步，搜索 LIKE 模糊查询暂保留。
 - Cordova 安全源下使用 hash 路由，避免刷新 SPA 路径时 asset loader 找不到 `www/Setting`。
 - `npm run lint` 已清零；`.github/workflows/ci.yml` 在 push/PR 上运行 lint、单元/集成测试、E2E 和 Web 构建，并有独立的 Android Debug 构建 + `npm run verify:apk` job（远端尚未首次运行）。
-- 当前测试基线：单元/集成测试 106 个、浏览器 E2E 15 个。
+- 当前测试基线：单元/集成测试 108 个、浏览器 E2E 15 个。
 
 ## 构建钩子
 

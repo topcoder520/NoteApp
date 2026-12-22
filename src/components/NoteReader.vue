@@ -5,7 +5,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { getServices } from '@/app/context.js';
-import { sanitizeContentHtml } from '@/core/content/sanitize.js';
+import { sanitizeContentFragment } from '@/core/content/sanitize.js';
 
 const props = defineProps({
   content: { type: String, default: '' },
@@ -76,7 +76,7 @@ async function renderContent(html) {
   if (!container) return;
   const token = ++renderToken;
   releaseObjectUrls();
-  container.innerHTML = sanitizeContentHtml(html);
+  container.replaceChildren(sanitizeContentFragment(html));
   normalizeTaskItems(container);
   await resolveImages(container, token);
 }

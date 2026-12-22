@@ -8,7 +8,10 @@ vi.mock('@/platform/cordova/cordovaTempFiles.js', () => ({
 }));
 
 import html2canvas from 'html2canvas-pro';
-import { exportLongScreenshot } from '../../src/plugin/longScreenshot.js';
+import {
+  exportLongScreenshot,
+  resolveSegmentHeight,
+} from '../../src/plugin/longScreenshot.js';
 
 function fakeCanvas() {
   return {
@@ -62,10 +65,10 @@ describe('long screenshot export', () => {
     });
 
     expect(result.cancelled).toBe(false);
-    expect(html2canvas).toHaveBeenCalledTimes(3);
+    expect(html2canvas).toHaveBeenCalledTimes(2);
+    expect(html2canvas.mock.calls.map((call) => call[1].height)).toEqual([2400, 100]);
     expect(progress.map((event) => event.phase)).toEqual([
       'prepare',
-      'capture',
       'capture',
       'capture',
       'compose',
@@ -76,14 +79,19 @@ describe('long screenshot export', () => {
     expect(progress[0]).toEqual({
       phase: 'prepare',
       completed: 0,
-      total: 3,
+      total: 2,
       format: 'image',
     });
     expect(progress.filter((event) => event.phase === 'capture')).toEqual([
-      { phase: 'capture', completed: 1, total: 3, format: 'image' },
-      { phase: 'capture', completed: 2, total: 3, format: 'image' },
-      { phase: 'capture', completed: 3, total: 3, format: 'image' },
+      { phase: 'capture', completed: 1, total: 2, format: 'image' },
+      { phase: 'capture', completed: 2, total: 2, format: 'image' },
     ]);
     expect(window.NoteNative.composeLongImage).toHaveBeenCalledTimes(1);
+  });
+
+  it('raises the segment height without exceeding the per-segment pixel budget', () => {
+    expect(resolveSegmentHeight(360, 2)).toBe(2400);
+    expect(resolveSegmentHeight(768, 2)).toBe(1302);
+    expect(resolveSegmentHeight(1080, 2)).toBe(1200);
   });
 });

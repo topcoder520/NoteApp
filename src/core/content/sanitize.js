@@ -93,3 +93,16 @@ export function sanitizeContentHtml(html) {
   if (!html) return '';
   return purifier.sanitize(String(html), CONFIG);
 }
+
+/**
+ * Sanitizes HTML directly into an inert DOM fragment. The reader can append
+ * this fragment without serializing to a string and parsing it a second time,
+ * which matters for very long notes.
+ */
+export function sanitizeContentFragment(html) {
+  if (!html) return document.createDocumentFragment();
+  return purifier.sanitize(String(html), {
+    ...CONFIG,
+    RETURN_DOM_FRAGMENT: true,
+  });
+}
