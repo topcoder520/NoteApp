@@ -1,38 +1,58 @@
 <template>
     <van-nav-bar title="设置" />
     <div class="setting">
-        <van-cell-group inset>
-            <van-cell title="开启指纹验证" label="开启后阻止截屏和最近任务预览" size="large">
-                <template #right-icon>
-                    <van-switch v-model="switchChecked" @update:model-value="onUpdateValue" />
-                </template>
-            </van-cell>
-        </van-cell-group>
-        <van-cell-group v-if="backupAvailable" inset class="backup-group">
-            <van-cell title="自动备份" :label="autoBackupUsageLabel" :value="autoBackupSummary"
-                is-link @click="openAutoBackupList" />
-            <van-cell title="自动备份保留份数" :value="`${autoBackupRetention} 份`" is-link
-                @click="openAutoBackupPolicy('retention')" />
-            <van-cell title="自动备份空间上限" :value="formatAutoBackupLimit(autoBackupMaxBytes)"
-                label="超出后自动清理最旧的自动备份" is-link
-                @click="openAutoBackupPolicy('maxBytes')" />
-            <van-cell title="立即备份" label="导出 ZIP 备份文件" is-link @click="onManualBackup" />
-            <van-cell title="从文件恢复" label="选择 ZIP 备份文件" is-link @click="onRestoreFromFile" />
-            <van-cell title="从旧版备份恢复" label="选择旧版应用 ZIP，保留当前设置" is-link
-                @click="restoreFromLegacyFileWithConfirm" />
-            <van-cell title="从旧版文件夹恢复" label="自动识别旧版应用数据目录，保留当前设置" is-link
-                @click="restoreFromLegacyFolderWithConfirm" />
-        </van-cell-group>
-        <van-cell-group v-if="remoteRetryAvailable" inset class="repair-group">
-            <van-cell title="重试旧网页图片" label="联网补全旧笔记中的远程图片（仅 HTTPS）" is-link
-                @click="retryLegacyRemoteImages" />
-        </van-cell-group>
-        <van-cell-group inset class="manage-group">
-            <van-cell title="已完成" label="查看已完成笔记并恢复到待完成" is-link
-                @click="openArchive('completed')" />
-            <van-cell title="回收站" label="恢复或永久删除已删除笔记" is-link
-                @click="openArchive('trash')" />
-        </van-cell-group>
+        <section class="setting-section" aria-labelledby="setting-security-title">
+            <h2 id="setting-security-title" class="setting-section-title">安全</h2>
+            <van-cell-group inset>
+                <van-cell title="开启指纹验证" label="开启后阻止截屏和最近任务预览" size="large">
+                    <template #right-icon>
+                        <van-switch v-model="switchChecked" @update:model-value="onUpdateValue" />
+                    </template>
+                </van-cell>
+            </van-cell-group>
+        </section>
+        <section v-if="backupAvailable" class="setting-section"
+            aria-labelledby="setting-auto-backup-title">
+            <h2 id="setting-auto-backup-title" class="setting-section-title">自动备份</h2>
+            <van-cell-group inset>
+                <van-cell title="自动备份" :label="autoBackupUsageLabel" :value="autoBackupSummary"
+                    is-link @click="openAutoBackupList" />
+                <van-cell title="自动备份保留份数" :value="`${autoBackupRetention} 份`" is-link
+                    @click="openAutoBackupPolicy('retention')" />
+                <van-cell title="自动备份空间上限" :value="formatAutoBackupLimit(autoBackupMaxBytes)"
+                    label="超出后自动清理最旧的自动备份" is-link
+                    @click="openAutoBackupPolicy('maxBytes')" />
+            </van-cell-group>
+        </section>
+        <section v-if="backupAvailable" class="setting-section"
+            aria-labelledby="setting-backup-restore-title">
+            <h2 id="setting-backup-restore-title" class="setting-section-title">备份与恢复</h2>
+            <van-cell-group inset>
+                <van-cell title="立即备份" label="导出 ZIP 备份文件" is-link @click="onManualBackup" />
+                <van-cell title="从文件恢复" label="选择 ZIP 备份文件" is-link @click="onRestoreFromFile" />
+                <van-cell title="从旧版备份恢复" label="选择旧版应用 ZIP，保留当前设置" is-link
+                    @click="restoreFromLegacyFileWithConfirm" />
+                <van-cell title="从旧版文件夹恢复" label="自动识别旧版应用数据目录，保留当前设置" is-link
+                    @click="restoreFromLegacyFolderWithConfirm" />
+            </van-cell-group>
+        </section>
+        <section class="setting-section" aria-labelledby="setting-note-manage-title">
+            <h2 id="setting-note-manage-title" class="setting-section-title">笔记管理</h2>
+            <van-cell-group inset>
+                <van-cell title="已完成" label="查看已完成笔记并恢复到待完成" is-link
+                    @click="openArchive('completed')" />
+                <van-cell title="回收站" label="恢复或永久删除已删除笔记" is-link
+                    @click="openArchive('trash')" />
+            </van-cell-group>
+        </section>
+        <section v-if="remoteRetryAvailable" class="setting-section"
+            aria-labelledby="setting-data-maintenance-title">
+            <h2 id="setting-data-maintenance-title" class="setting-section-title">数据维护</h2>
+            <van-cell-group inset>
+                <van-cell title="重试旧网页图片" label="联网补全旧笔记中的远程图片（仅 HTTPS）" is-link
+                    @click="retryLegacyRemoteImages" />
+            </van-cell-group>
+        </section>
     </div>
     <van-action-sheet v-model:show="showAutoBackupSheet" :actions="autoBackupActions"
         cancel-text="取消" close-on-click-action @select="onSelectAutoBackup" />
@@ -533,19 +553,20 @@ export default {
     min-height: 100vh;
     background-color: var(--bg-page);
     text-align: left;
-    padding: 16px 0;
+    padding: 16px 0 88px;
 }
 
-.backup-group {
-    margin-top: 16px;
+.setting-section + .setting-section {
+    margin-top: 22px;
 }
 
-.manage-group {
-    margin-top: 16px;
-}
-
-.repair-group {
-    margin-top: 16px;
+.setting-section-title {
+    margin: 0 32px 8px;
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: 0.02em;
 }
 
 .van-cell-group--inset {

@@ -14,7 +14,8 @@
         <div class="leftMenu" @click="openMenu">
             <van-icon name="arrow-left" />
         </div>
-        <div class="note-content" :class="{ 'note-content-scroll': contentVersion > 0 }" ref="noteContent">
+        <div class="note-content" :class="{ 'note-content-scroll': contentVersion > 0 }" ref="noteContent"
+            @scroll.passive="onNoteScroll">
             <div v-if="contentVersion === null" class="note-loading">加载中…</div>
             <div v-else-if="contentVersion === 0" class="note-loading">
                 {{ conversionFailed ? '旧笔记转换失败，请返回重试' : '正在转换旧笔记…' }}
@@ -24,6 +25,11 @@
                 @open-attachment="openReaderAttachment" />
         </div>
     </div>
+    <button v-if="showBackToTop" type="button" class="back-to-top" title="回到首行"
+        aria-label="回到首行" @click="scrollToFirstLine">
+        <span class="back-to-top-icon" aria-hidden="true">↑</span>
+        <span class="back-to-top-label" aria-hidden="true">首行</span>
+    </button>
     <van-action-sheet v-model:show="showSheet" @select="selectSheet" :actions="actionsSheet" cancel-text="取消"
         close-on-click-action @cancel="onCancel" />
     <van-action-sheet v-model:show="showScreenshotSheet" @select="onSelectScreenshot"
@@ -65,13 +71,18 @@
 <script>
 import { useWindowSize } from '@vant/use';
 import { Toast } from '@/util/toast';
-import { ref, watch } from 'vue';
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getNowDateString } from '@/util/date';
 import { showConfirmDialog, closeToast, showLoadingToast, showImagePreview } from 'vant';
 import { getAppContext, getServices } from '@/app/context.js';
 import { describeLongScreenshotProgress } from '@/app/longScreenshotProgress.js';
 import { markNoteListDirty } from '@/app/listRefreshState.js';
+import {
+    loadReadingProgress,
+    resolveReadingTop,
+    saveReadingProgress,
+} from '@/app/readingProgress.js';
 
 import { copyText } from '@/plugin/clipboard';
 import {
@@ -104,6 +115,7 @@ export default {
 
         const { height } = useWindowSize();
         const root = ref();
+        const noteContent = ref(null);
         const vheight = ref(height.value - 92 + 'px');
 
 
@@ -121,6 +133,83 @@ export default {
 
         const State = ref(0);
 
+        const BACK_TO_TOP_THRESHOLD = 240;
+        const showBackToTop = ref(false);
+        let readingProgressReady = false;
+        let readingProgressTimer = null;
+        let readingProgressWrite = Promise.resolve();
+        let noteLoadToken = 0;
+
+        const clearReadingProgressTimer = () => {
+            if (readingProgressTimer) {
+                clearTimeout(readingProgressTimer);
+                readingProgressTimer = null;
+            }
+        };
+
+        const captureReadingProgress = (noteId) => {
+            const el = noteContent.value;
+            if (!el || !noteId) return null;
+            const maxScrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+            const scrollTop = Math.max(0, Math.min(el.scrollTop, maxScrollTop));
+            return {
+                scrollTop: Math.round(scrollTop),
+                scrollRatio: maxScrollTop > 0 ? scrollTop / maxScrollTop : 0,
+                updatedAt: Date.now(),
+            };
+        };
+
+        const queueReadingProgressSave = () => {
+            if (!readingProgressReady || !Id.value) return;
+            const progress = captureReadingProgress(Id.value);
+            if (!progress) return;
+            const noteId = Id.value;
+            readingProgressWrite = readingProgressWrite
+                .catch(() => {})
+                .then(() => saveReadingProgress(services.settings, noteId, progress))
+                .catch((error) => {
+                    console.warn('Unable to save reading progress', error);
+                });
+            return readingProgressWrite;
+        };
+
+        const flushReadingProgress = () => {
+            clearReadingProgressTimer();
+            return queueReadingProgressSave();
+        };
+
+        const onNoteScroll = () => {
+            const el = noteContent.value;
+            if (!el) return;
+            showBackToTop.value = el.scrollTop > BACK_TO_TOP_THRESHOLD;
+            if (!readingProgressReady) return;
+            clearReadingProgressTimer();
+            readingProgressTimer = setTimeout(() => {
+                readingProgressTimer = null;
+                queueReadingProgressSave();
+            }, 300);
+        };
+
+        const scrollToFirstLine = () => {
+            const el = noteContent.value;
+            if (!el) return;
+            el.scrollTop = 0;
+            showBackToTop.value = false;
+            flushReadingProgress();
+        };
+
+        const applyReadingProgress = (progress) => {
+            const el = noteContent.value;
+            if (!el) {
+                showBackToTop.value = false;
+                return;
+            }
+            const maxScrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+            const top = resolveReadingTop(progress, maxScrollTop);
+            el.scrollTop = top;
+            showBackToTop.value = top > BACK_TO_TOP_THRESHOLD;
+        };
+
         const applyNoteData = (data) => {
             title.value = data.title;
             PageTitle.value = data.title;
@@ -136,9 +225,15 @@ export default {
         };
 
         const getNoteById = (cId) => {
+            const loadToken = ++noteLoadToken;
+            readingProgressReady = false;
+            clearReadingProgressTimer();
+            showBackToTop.value = false;
+            const savedProgressPromise = loadReadingProgress(services.settings, cId);
             showLoadingToast('加载中...');
             contentVersion.value = null;
             conversionFailed.value = false;
+            if (noteContent.value) noteContent.value.scrollTop = 0;
             services.notes.getNote(cId).then(async (resolve) => {
                 let data = resolve;
                 if (Number(data.type ?? 0) === 0 && Number(data.contentVersion ?? 0) === 0) {
@@ -151,6 +246,7 @@ export default {
                             throw new Error('旧笔记转换未完成');
                         }
                     } catch (error) {
+                        if (loadToken !== noteLoadToken) return;
                         conversionFailed.value = true;
                         contentVersion.value = 0;
                         closeToast();
@@ -158,9 +254,16 @@ export default {
                         return;
                     }
                 }
+                if (loadToken !== noteLoadToken) return;
                 applyNoteData(data);
                 closeToast();
+                await nextTick();
+                const savedProgress = await savedProgressPromise;
+                if (loadToken !== noteLoadToken || String(Id.value) !== String(cId)) return;
+                applyReadingProgress(savedProgress);
+                readingProgressReady = true;
             }).catch((reject) => {
+                if (loadToken !== noteLoadToken) return;
                 console.log('查询笔记失败：' + reject);
                 Toast.fail('查询笔记失败：' + reject);
             });
@@ -171,9 +274,17 @@ export default {
         }
         watch(() => [route.query.Id, route.query.date], ([noteId]) => {
             if (!noteId) return;
+            flushReadingProgress();
+            readingProgressReady = false;
+            clearReadingProgressTimer();
             Id.value = noteId;
-            resetNoteScroll();
             getNoteById(noteId);
+        });
+        onBeforeUnmount(() => {
+            flushReadingProgress();
+            readingProgressReady = false;
+            clearReadingProgressTimer();
+            noteLoadToken += 1;
         });
 
 
@@ -406,10 +517,6 @@ export default {
             };
         };
         const onCancel = () =>{
-        };
-        const noteContent = ref(null);
-        const resetNoteScroll = () => {
-            if (noteContent.value) noteContent.value.scrollTop = 0;
         };
         const selectSheet = (action, index) => {
             console.log(action, index);
@@ -644,6 +751,9 @@ export default {
             onSelectImageAction,
             selectSheet,
             noteContent,
+            showBackToTop,
+            onNoteScroll,
+            scrollToFirstLine,
 
             openMenu,
             showRightMenu,
@@ -733,6 +843,51 @@ export default {
             right: -18px;
         }
     }
+}
+
+.back-to-top {
+    position: fixed;
+    right: 18px;
+    bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    z-index: 2100;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    width: 52px;
+    height: 52px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: rgba(255, 253, 249, 0.96);
+    color: var(--accent-dark);
+    box-shadow: 0 4px 16px rgba(var(--shadow-color-base), 0.16);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.15s ease, background-color 0.15s ease;
+
+    &:active {
+        transform: scale(0.96);
+        background: var(--accent-light);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+    }
+}
+
+.back-to-top-icon {
+    font-size: 19px;
+    font-weight: 600;
+    line-height: 1;
+}
+
+.back-to-top-label {
+    font-size: 10px;
+    line-height: 1.1;
+    letter-spacing: 0.04em;
 }
 
 .menutitle {
