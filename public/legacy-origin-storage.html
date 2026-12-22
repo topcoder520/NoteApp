@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>NoteApp legacy storage bridge</title>
+  </head>
+  <body>
+    <script>
+      (function readLegacyOriginStorage() {
+        var data = {};
+        try {
+          for (var index = 0; index < window.localStorage.length; index += 1) {
+            var key = window.localStorage.key(index);
+            data[key] = window.localStorage.getItem(key);
+          }
+        } catch (error) {
+          data.__error = String(error);
+        }
+        if (window.LegacyOriginStorageBridge?.report) {
+          window.LegacyOriginStorageBridge.report(JSON.stringify(data));
+        }
+      })();
+    </script>
+  </body>
+</html>

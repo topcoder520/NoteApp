@@ -25,22 +25,25 @@
     @cancel="onAddCancel" close-on-click-action />
 </template>
 <script>
-import { onActivated, onMounted, onUnmounted, ref } from 'vue';
+import { ref } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useStore } from 'vuex';
-import { Toast } from '@vant/compat';
+import { Toast } from '@/util/toast';
 import { pasteText, clearText } from '@/plugin/clipboard';
 
 import { DownOutlined } from '@ant-design/icons-vue';
+import { Tree } from 'ant-design-vue';
+import 'ant-design-vue/dist/reset.css';
 
 export default {
   name: 'CategoryDetailView',
   props: {
   },
   components: {
+    'a-tree': Tree,
     DownOutlined,
   },
-  setup(props) {
+    setup() {
 
     const router = useRouter();
     const route = useRoute();
@@ -141,18 +144,6 @@ export default {
     };
     getNoteById(CyId.value);
 
-    onActivated(() => {
-      store.commit('SelectTabBar', 1);
-      console.log('cydetail onActivated')
-    });
-    onMounted(() => {
-      store.commit('SelectTabBar', 1);
-      console.log('加载');
-    });
-    onUnmounted(() => {
-      store.commit('SelectTabBar', -1);
-      console.log('卸载');
-    });
     const onClickLeft = () => {
       history.back();
     };
@@ -217,7 +208,7 @@ export default {
               });
               Toast('笔记已移动到 ' + selectNoteTitle.value);
             }
-          }).catch((reject) => {
+          }).catch(() => {
             // Toast.fail('保存失败：' + reject);
           });
         });

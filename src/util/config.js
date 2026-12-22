@@ -4,9 +4,11 @@ let cachePath = ''; //app外部专用缓存地址
 let localPicPath = ''; //app图片存储地址
 let picFolderName = 'local'; //图片文件夹名称
 document.addEventListener('deviceready',function(){
-    rootPath = (window.cordova.platformId === 'browser')?"":cordova.file.externalRootDirectory;
-    filesPath = (window.cordova.platformId === 'browser')?"":cordova.file.externalDataDirectory;
-    cachePath = (window.cordova.platformId === 'browser')?"":cordova.file.externalCacheDirectory;
+    if (!window.cordova) return;
+    const isBrowser = window.cordova.platformId === 'browser';
+    rootPath = isBrowser ? '' : window.cordova.file?.externalRootDirectory || '';
+    filesPath = isBrowser ? '' : window.cordova.file?.externalDataDirectory || '';
+    cachePath = isBrowser ? '' : window.cordova.file?.externalCacheDirectory || '';
     localPicPath = filesPath + picFolderName+'/';
 },false);
 

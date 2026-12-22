@@ -1,0 +1,1 @@
+import{a as e,o as t,s as n,t as r}from"./extensions-40uXVXgZ.js";function i(i={}){let a=r(i);return{parseHtml(e){return t(String(e??``),a)},normalizeHtml(n){return n?e(t(String(n),a),a):``},htmlToText(e){return e?n(t(String(e),a),a).trim():``}}}export{i as t};

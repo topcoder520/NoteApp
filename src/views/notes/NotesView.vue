@@ -7,7 +7,7 @@
   <div class="list-box">
     <van-pull-refresh v-model="Refresh" @refresh="onRefresh">
       <van-list  v-model:loading="loading" :finished="finished" finished-text="没有更多了" @load="onLoad">
-        <van-swipe-cell v-for="(item, index) in list" :key="index" :before-close="beforeClose">
+        <van-swipe-cell v-for="item in list" :key="item.Id" :before-close="beforeClose">
           <template #left v-if="showSwitchBtn">
             <van-button square type="primary" style="height: 100% !important" :text="item.Sort > 1 ? '取消置顶' : '置顶'"
               @click="topItem(item.Id, item.Sort)" />
@@ -43,8 +43,8 @@
 </template>
 <script>
 import { onActivated, ref, watch } from 'vue';
-import { showConfirmDialog, showNotify } from 'vant';
-import { Toast } from '@vant/compat';
+import { showConfirmDialog } from 'vant';
+import { Toast } from '@/util/toast';
 import { useRouter } from 'vue-router';
 import { useStore } from 'vuex';
 import { useWindowSize } from '@vant/use';
@@ -119,7 +119,7 @@ export default {
         className:'task-finish-dialog',
         overlayClass:'task-finish-overlay',
       }).then(() => {
-        store.dispatch('delNote', { Id: willDelItemId, real: 0 }).then((resolve, reject) => {
+        store.dispatch('updateNoteCompletion', { Id: willDelItemId, completed: true }).then((resolve, reject) => {
           if (resolve.rowsAffected > 0) {
             for (let index = 0; index < list.value.length; index++) {
               const item = list.value[index];
@@ -182,15 +182,15 @@ export default {
       }
     };
 
-    const setNotState = (Id, Sort) => {
+    const setNotState = (Id) => {
       showConfirmDialog({
         title: '设置任务状态未完成？',
         className:'task-finish-dialog',
         overlayClass:'task-finish-overlay',
       }).then(() => {
-        store.dispatch('updateNoteSort', {
+        store.dispatch('updateNoteCompletion', {
           Id: Id,
-          Sort: Sort
+          completed: false
         }).then((resolve) => {
           if (resolve.rowsAffected > 0) {
             for (let index = 0; index < list.value.length; index++) {
@@ -231,7 +231,6 @@ export default {
 
     onActivated(() => {
       Lazyload.value = false;
-      store.commit('SelectTabBar', -1);
 
       const RefreshListState = store.state.RefreshListState;
       console.log('store.state.RefreshListState:' + RefreshListState, typeof RefreshListState);

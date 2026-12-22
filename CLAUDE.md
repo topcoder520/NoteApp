@@ -1,79 +1,92 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to Claude Code when working in this repository.
 
 ## 项目概览
 
-NoteApp 是一个基于 Cordova 的 Android 笔记应用。技术栈：Vue 3 + Vue Router + Vuex，UI 组件库使用 Vant 4 和 Ant Design Vue 4。数据通过 SQLite（`cordova-sqlite-evcore-extbuild-free`）本地持久化。应用同时支持 browser 平台用于本地开发调试。
+NoteApp 2.0 是基于 Cordova 的 Android 笔记应用。技术栈：Vue 3 + Vite + Vue Router + Vuex（过渡）+ Vant 4 + Tiptap。Cordova 侧使用 `cordova-sqlite-storage` 和本地原生插件 `cordova-plugin-note-native`；浏览器端使用 SQL.js + IndexedDB 运行测试。
+
+升级目标、阶段状态和验证记录见 `docs/UPGRADE_PROGRESS.md`。`docs/ARCHITECTURE.md` 包含历史背景、2.0 架构说明和已同步的 P0/P1/P2 状态表，当前进度以 `UPGRADE_PROGRESS.md` 和源码为准。
 
 ## 常用命令
 
 ```bash
-# 开发服务器（浏览器，热重载）
-npm run serve
-
-# 代码检查
+npm run dev            # 浏览器开发服务
+npm test               # Vitest 单元/集成测试
+npm run test:e2e       # Playwright 浏览器 E2E
 npm run lint
-
-# 构建 Vue 应用到 www/，然后构建 Android debug APK
-npm run build && cordova build android
-
-# 浏览器运行（先构建 Vue，再在浏览器中打开）
-cordova run browser
-
-# Release 构建（具体命令见对应 .bat 文件）
-./build-release-android-output-apk.bat   # release APK
-./build-release-android-output-aab.bat   # release AAB
+npm run build          # 构建 Web 到 www/
+npm run android:debug  # 构建 Web 和 Android Debug APK
+npm run verify:apk     # 校验 APK 内 .so 的 ELF 16 KB 对齐和 zipalign -P 16
+npm run release:apk    # 环境变量提供签名信息后构建 release APK
+npm run release:aab    # 环境变量提供签名信息后构建 release AAB
 ```
 
-平台和插件安装（一次性操作，详见 README）：
-```bash
-cordova platform add android
-cordova platform add browser
-# 各插件列表见 README.md 和 package.json 中的 cordova.plugins
-```
+Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `scripts/android/build-release.mjs`
+读取 `NOTEAPP_KEYSTORE_PATH`、`NOTEAPP_KEYSTORE_PASSWORD`、`NOTEAPP_KEY_ALIAS`、`NOTEAPP_KEY_PASSWORD`
+（可选 `NOTEAPP_KEYSTORE_TYPE`）等环境变量；签名材料不得提交到仓库，完整说明见 `docs/RELEASE.md`。
 
 ## 架构
 
-### 路由：双视图布局
+### 启动与数据层
 
-应用使用**命名路由视图（named router-views）**在底部标签栏之上叠加编辑/详情页面。`App.vue` 定义：
+- `src/main.js` 调用 `bootstrapApp()` 完成平台和数据层初始化，再挂载 Vue。
+- `src/app/context.js` 保存应用上下文；页面和 store 通过 `getAppContext()`、`getServices()`、`getRepositories()` 取得数据库、资源服务等依赖。
+- 数据层位于 `src/core/`：版本化数据库迁移、Repository、Service 和领域错误；平台适配位于 `src/platform/`。
+- 笔记内容版本为 `ContentVersion=1`，使用 Tiptap 内容契约。旧 `ContentVersion=0` 笔记在后台批量转换，打开单篇时也会按需转换。
+- 资源使用 SHA-256 去重，保存在应用私有目录；笔记通过 `note_resource` 引用资源，阅读/编辑时使用 blob URL。
 
-- 默认 `<router-view>` 用于四个主标签页（笔记、归类、日历、设置）—— 这些页面被 keep-alive 缓存。
-- 命名 `<router-view name="NewNote">` 用于叠加页面（添加笔记、查看笔记、添加分类、分类详情、搜索）。当这些叠加页面激活时，底部标签栏自动隐藏（由 `IsShowTabBar` getter 控制）。
+### 编辑器与阅读器
 
-路由定义在 `src/router/index.js`。叠加路由使用 `components: { NewNote: Component }` 来指定目标命名视图。
+- `src/components/editor/NoteEditor.vue`：Tiptap 编辑器、工具栏、资源图片/附件节点、站内引用和粘贴管线。
+- `src/components/NoteReader.vue`：清洗后渲染、解密资源、待办切换和附件点击。
+- 内容转换与清洗在 `src/core/content/`；旧 HTML 转换在 `legacyHtml.js`，迁移批处理在 `src/app/legacyContentMigration.js`。
 
-### 状态管理
+### 路由与状态
 
-`src/store/index.js` — 标准 Vuex store（无 modules）。核心状态：`database`（SQLite 实例）、`CurTabbarIndex`（控制标签栏显隐）、`RefreshListState`（触发笔记列表刷新）。
+应用使用命名路由视图：默认 `<router-view>` 承载主标签页，`<router-view name="NewNote">` 承载编辑/详情叠加页。路由在 `src/router/index.js`；Cordova 安全源下使用 hash history，知识库详情页按需加载。`src/store/` 是过渡兼容门面，新代码优先直接使用 `getServices()`。
 
-数据库初始化（`startupDatabase` action）在应用启动时打开/创建笔记、分类和版本信息相关的表。
+### 原生能力
 
-### 插件层（`src/plugin/`）
+本地插件位于 `android_plugins/cordova-plugin-note-native/`，提供：
 
-将 Cordova 原生插件封装为 Promise 风格的 API：
+- 旧数据库准备与受限文件读取（`prepareLegacyDatabase`、`readFileBase64`、`importLegacyFile` 原生流式直写）
+- 旧 file 源 localStorage 读取（`readLegacyOriginStorage`，用于安全源切换后迁移 UI 状态）
+- 备份文件导出/导入（`exportFile`、`copyContentUriToCache`）及原生流式 ZIP 构建/提取（`buildBackupArchive`、`extractBackupMetadata`、`extractBackupResources`）
+- 旧版数据库临时导入（`copyFileToDatabase`）
+- 长截图合成/PDF/媒体库保存（`composeLongImage`、`createPdfFromImages`、`saveFileToMediaStore`）
+- SAF 文件/文件夹选择（`pickFiles`、`pickLegacyFolderZip`）
+- HTTPS 下载（`downloadFile`）
+- 文件打开/分享（`openFile`、`shareFile`，通过 FileProvider 临时授权）
+- 生物识别（`isBiometricAvailable`、`biometricAuthenticate`）
+- 剪贴板（`copyText`、`pasteText`、`clearClipboard`）
 
-| 文件 | 用途 |
-|---|---|
-| `sqllite.js` | SQLite 增删改查 — openDatabase, createTable, addRecord, getRecord, getRecordList, updateRecord, delRecord |
-| `file.js` | 图片保存/下载、文件复制/移动/删除、HTML 转 Canvas 截图 |
-| `camera.js` | 通过 cordova-plugin-camera 拍照 |
-| `fingerprint.js` | 通过 cordova-plugin-android-fingerprint-auth 进行指纹/生物识别验证 |
-| `calendar.js` | 系统日历集成 |
-| `clipboard.js` | 剪贴板读写 |
-| `request.js` | HTTP 请求（用于下载远程图片） |
+`src/platform/cordova/cordovaMedia.js`、`src/platform/cordova/cordovaResourceStore.js` 和 `src/plugin/file.js` 封装这些能力；长截图逻辑在 `src/plugin/longScreenshot.js`。
 
-### 工具函数（`src/util/`）
+## 已知状态
 
-- `config.js` — Cordova 文件系统路径（`rootPath`、`filesPath`、`cachePath`、`localPicPath`），在 `deviceready` 事件中初始化。
-- `date.js` — 日期格式化和时间戳辅助函数。
-- `path.js` — 文件路径解析和 MIME 类型检测。
+- 旧 `RichTextView`、旧笔记编辑页和旧文件选择/路径/打开/下载插件已移除。
+- CSP、网络配置和权限已收紧；安全源已切换到 `https://localhost`，并在启动时通过原生桥接迁移旧 file 源 localStorage。
+- 已从受跟踪路径移除旧 release keystore 和含明文密码的 build config；旧 key 仍在 Git 历史中，发布前必须轮换并清理历史，见 `docs/RELEASE.md`。
+- Release 脚本已用一次性临时密钥验证 APK（v2 签名）和 AAB（jarsigner），并在最终功能变更后再次复验，16 KB 校验通过；该临时密钥已删除，真实密钥轮换仍未完成。
+- 已在 API 37 x86_64 16 KB 页模拟器（`getconf PAGE_SIZE=16384`）上完成运行时验证：Debug APK 安装启动正常、`libsqlc-ndk-native-driver.so` 成功加载、SQLite 读写与笔记持久化通过；arm64 16 KB 真机尚未覆盖。
+- 设置页新增“重试旧网页图片”：对旧远程图片走 HTTPS 下载（HTTP 源地址先尝试 HTTPS），本机 115 个占位元素补全 110 个，新增 38 个资源；剩余 3 个 URL 因 404/403/HTTPS 重定向失败。最终资源完整性审计 1068 行/1068 文件、无大小不一致。
+- 长截图/PDF（MediaStore + SAF 回退）已实现，旧截图和权限插件已移除；旧版应用 ZIP 和文件夹导入、资源 GC 调度、恢复后资源清理（含无数据行历史孤儿文件）均已实现。
+- 长截图导出支持分段渲染/合成/保存进度覆盖层，进度文案和插件行为有单元测试；压力场景耗时仍可后续优化。
+- 应用内 ZIP 备份/恢复已落地：`src/core/backup/`、`src/app/backupManager.js`、`src/app/backupScheduler.js`；Cordova 自动备份保留 7 份、24 小时检查，设置页支持手动导出/导入、自动备份恢复、旧版应用 ZIP/文件夹导入；普通备份恢复前会先创建回滚快照，并支持把 v1 表结构备份转换为当前 schema；已压缩 MIME 资源备份时不做二次 deflate。
+- 启动后约 8 秒会调度资源 GC（24 小时一次、保留 24 小时、清理无引用资源行及其文件，并扫描无数据行的存储孤儿文件）；恢复/旧版导入后会清理旧数据库跟踪的资源文件，删除失败的资源行可在后续 GC 重试。
+- 应用锁在启动前先显示全屏门禁，验证失败/取消时保持锁屏并提供重试/退出；Cordova 后台停留超过 30 秒会在恢复时重新验证。API 37 模拟器已验证设备凭据/虚拟指纹启动解锁和后台 30 秒重入；真机验证与锁屏截屏/最近任务保护仍待验证。
+- 已在 Android 10 真机（HUAWEI YAL-AL10）上用旧签名做了一次保留数据的 1.0.0→2.0.0 升级验证：`note` 表 892 条（858 条笔记 + 34 个知识库）、115 个分类保留，内部数据库迁移到 v2，旧内容转换最终全部完成；设备当前装着旧签名的可调试 2.0 测试版，正式发布前必须轮换密钥。
+- 真机升级暴露出旧附件 base64 迁移 OOM；已将桥接 base64 上限降到 16 MiB、为大文件回退路径加保护并新增测试，修复后应用在真机稳定运行且迁移完成；随后新增原生流式直写、资源登记与后台占位修复，已恢复 66.9/27.8/33.6/108.5 MB 旧附件，并修复 6 个 0 字节资源文件；该轮资源完整性审计 1030 行/1030 文件、无大小不一致。
+- 真机 1.2 GB 数据已通过原生流式 ZIP 备份/恢复验证：手动备份生成 1.265 GB/1070 个条目的 ZIP；从文件恢复和自动备份恢复均通过，恢复前会生成当前数据的自动回滚快照。恢复后 5 张表与备份逐行一致、1068 个资源文件与数据库路径/大小匹配；测试快照已清理。大备份进度/取消 UI 与 7 份自动备份（约 8.8 GB）的存储策略仍待做。
+- 新建/编辑笔记页支持通过分类选择器把笔记放入知识库或知识库下的分类，未选择时保存为“未分类”。
+- 笔记删除已改为写 `DeletedAt` 的软删除，完成状态继续由 `State` 表示；设置页“已完成/回收站”可恢复或永久删除，软删除期间资源引用保留。
+- TabBar 可见性由路由 `meta.hideTabBar` 控制，旧的 `SelectTabBar` Vuex 状态和生命周期调用已移除；搜索 E2E 已验证可加载超过第一页。
+- 已清理未使用的路由出口、全局组件和死删除逻辑，列表 key 使用业务 `Id`；架构文档 P0/P1/P2 状态表已同步，搜索 LIKE 模糊查询暂保留。
+- Cordova 安全源下使用 hash 路由，避免刷新 SPA 路径时 asset loader 找不到 `www/Setting`。
+- `npm run lint` 已清零；`.github/workflows/ci.yml` 在 push/PR 上运行 lint、单元/集成测试、E2E 和 Web 构建，并有独立的 Android Debug 构建 + `npm run verify:apk` job（远端尚未首次运行）。
+- 当前测试基线：单元/集成测试 87 个、浏览器 E2E 15 个。
 
-### 本地 Cordova 插件（`android_plugins/cordova-plugin-downresource/`）
+## 构建钩子
 
-自定义 Cordova 插件，用于将图片/资源下载到设备本地，绕过浏览器的 CORS 跨域限制。Java 端（`Downresource.java`）处理下载逻辑；JS 桥接层暴露为全局变量 `Downresource`。
-
-### 构建钩子
-
-`scripts/android/hook_after_build.js` — 在 Android 构建完成后运行，打印输出文件（APK 或 AAB）及其大小。
+`scripts/android/hook_after_build.js` 在 Android 构建完成后打印 APK/AAB 输出路径和大小。

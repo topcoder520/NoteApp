@@ -84,6 +84,22 @@ typings/
 .nuxt
 dist
 
+# Test artifacts
+test-results/
+playwright-report/
+
+# One-off Windows sandbox ACL recovery records
+dsh-acl-recovery/
+
+# Release signing secrets (never commit)
+build-apk.json
+build-aab.json
+*.keystore
+*.jks
+*.p12
+release-signing.properties
+release-local/
+
 # Gatsby files
 .cache/
 # Comment in the public line in if your project uses Gatsby and *not* Next.js

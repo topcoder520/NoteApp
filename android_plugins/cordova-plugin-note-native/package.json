@@ -1,0 +1,17 @@
+{
+  "name": "cordova-plugin-note-native",
+  "version": "0.1.0",
+  "description": "Native Android capabilities for NoteApp 2.0.",
+  "cordova": {
+    "id": "cordova-plugin-note-native",
+    "platforms": [
+      "android"
+    ]
+  },
+  "keywords": [
+    "cordova",
+    "cordova-android",
+    "noteapp"
+  ],
+  "license": "MIT"
+}

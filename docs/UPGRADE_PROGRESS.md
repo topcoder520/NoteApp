@@ -1,0 +1,790 @@
+# NoteApp 2.0 升级进度
+
+> 对应计划：`docs/ARCHITECTURE.md` 第 13、14 节及 2026-12-21 批准的 2.0 升级计划。  
+> 记录实施中的实际状态，完成后并入架构文档。
+
+## 已完成
+
+### Phase 0/1：工具链与前端构建（进行中）
+
+- 已确认本机环境：Node `24.18.0`、npm `11.16.0`；JDK 位于 `C:\Users\huangjing\.jdks\jbr-21.0.11`（JDK 21，需在后续构建前验证 Cordova 15 兼容性）；Android SDK 位于 `C:\Users\huangjing\AppData\Local\Android\Sdk`，已有 Platform 36 / Build Tools 36.0.0 与 API 37 x86_64 模拟器。当前没有 Cordova CLI 全局命令，需用项目 devDependency。
+- `package.json` 升级为 `noteapp@2.0.0`；引入 Vue 3.5.48、Vue Router 4.6.5、Vuex 4.1.0、Vant 4.10.2、Tiptap 3.35.3、DOMPurify、html2canvas-pro、Vite 8.4.4、Vitest 5.1.2、ESLint 10 等依赖。
+- Vue CLI 5、Babel、`.browserslistrc`、`.eslintrc.js`、`vue.config.js` 已移除；新增 `vite.config.mjs`、ESLint flat config 和根目录 `index.html`。
+- Vite 构建已通过：`npm run build` 产出 `www/`（安全源已切换到 `https://localhost`，旧截图和权限插件已移除）。
+- `@vant/compat` 的 Toast 使用改为 `src/util/toast.js` 兼容层，组件代码暂不改写；新代码应直接使用 Vant 命名导出。
+- 旧 `html2canvas` 导入切换到 `html2canvas-pro`。
+- 核心数据库测试基础设施已建立；新增 `sql.js`（dev）用于测试。
+- Cordova 工具链已升级：`cordova@13.0.0`、`cordova-android@15.1.0`、`cordova-plugin-camera@8.0.0`、`cordova-plugin-file@8.1.3`、`cordova-sqlite-storage@7.0.0`；旧 `cordova-browser` 平台已移除。
+- `config.xml` 已设置 `minSdk 24`、`compileSdk/targetSdk 36`、build-tools 36.0.0，版本号 2.0.0。
+- 已生成并验证首版 Android target 36 调试 APK：
+  - `aapt dump badging`：minSdk 24、targetSdk 36、versionName 2.0.0。
+  - `zipalign -c -P 16 -v 4`：所有 `.so`（SQLite 依赖）16 KB 对齐检查通过。
+  - 4 个 ABI 的 `libsqlc-ndk-native-driver.so` 的 PT_LOAD 段 `p_align` 均为 `0x4000`（16 KB），
+    APK `extractNativeLibs=false`。
+  - 可复现检查：`npm run verify:apk` 检查 APK 内 `.so` 的 ELF PT_LOAD 对齐，并执行 `zipalign -c -P 16`。
+  - 在 Android 17 x86_64 模拟器（API 37，4 KB 页）安装启动成功；Cordova SQLite 打开 `NoteDatabase.db`，v2 迁移完成，首页列表查询正常。
+- 发现并修复 Cordova `db.executeSql` 直接调用的回调签名问题（单参数结果/错误），修复启动卡在加载页。
+- 移除 `App.vue` 手动 splash 调用，`config.xml` 改为核心自动隐藏启动屏；旧 `AutoHideSplashScreen=false` 导致启动屏停留的问题已解决。
+- 旧 `file.js` 的 `cordova.plugins.permissions` 访问增加安全链式判断，避免缺少插件时启动阶段抛错。
+- 构建后钩子改为只打印产物路径/大小，移除了自动 `cmd /c apk` 打开行为，并兼容无 `buildConfig` 的构建。
+- 当前机器执行 Android 构建需要的本地环境（不写死到仓库）：
+  - `JAVA_HOME=C:\Users\huangjing\.jdks\jbr-21.0.11`
+  - `ANDROID_HOME=C:\Users\huangjing\AppData\Local\Android\Sdk`
+  - PATH 前置 `C:\Users\huangjing\.gradle\wrapper\dists\gradle-8.14.3-all\10utluxaxniiv4wxiphsi49nj\gradle-8.14.3\bin`
+  - 因本机网络无法下载 Gradle 8.14.2 分发包，构建时设置 `CORDOVA_ANDROID_GRADLE_DISTRIBUTION_URL=https://services.gradle.org/distributions/gradle-8.14.3-all.zip` 复用缓存；在联网环境使用 Cordova 默认 8.14.2 即可。
+
+### Phase 2：数据层基础（已开始）
+
+- 新增 v2 schema 迁移框架：`src/core/db/migrations.js`（`user_version`、事务批处理、v1→v2、旧逻辑删除转 `DeletedAt`、资源/设置表、索引、旧 `note_version` 处理）。
+- 新增 SQL 适配器：
+  - `src/platform/web/sqlJsDatabase.js`（Node 测试/未来浏览器 adapter 基础）
+  - `src/platform/cordova/cordovaSqliteDatabase.js`（未来 `cordova-sqlite-storage` adapter）
+- 新增领域错误、写队列、ID 分配、LIKE 转义、日期/纯文本转换辅助模块。
+- 新增 repository：`noteRepository`、`knowledgeBaseRepository`、`categoryRepository`、`settingsRepository`。
+- 新增 service：`NoteService`、`KnowledgeBaseService`、`CategoryService`、`SettingsService`；入口 `src/core/data/createDataLayer.js`。
+- 已落实的业务语义：
+  - 新笔记始终 `State=1`（待完成），完成只写 `State`；
+  - 知识库/分类删除改用 `DeletedAt`，删除前校验空内容；
+  - 分类路径通过 join 动态计算（不再以 `note.Category` 快照为准）；
+  - 新建知识库 + 分类在单个 batch 中写入；
+  - 搜索参数化并转义 `%`、`_`、`\`；
+  - 列表支持状态、知识库、分类、日期、关键字、排序和分页；
+  - 分页/状态筛选测试已覆盖。
+- 自动化测试：`npm test` 通过（当前 2 个测试文件、12 个测试；迁移、回滚、CRUD、状态、分类路径、删除规则、设置、LIKE 搜索）。
+- 新代码 `npx eslint src/core src/platform tests vite.config.mjs eslint.config.mjs` 通过。
+
+### Phase 2b：浏览器启动、持久化与旧页面接入（已打通）
+
+- 新增平台启动层：`src/platform/index.js`、`src/platform/web/*`、`src/platform/cordova/*`、`src/app/bootstrap.js`、`src/app/context.js`。
+- 浏览器开发模式使用 sql.js（WASM）+ IndexedDB 持久化；`npm run dev` 可完整启动应用并读写数据。
+- 应用在挂载 Vue 前完成平台初始化、数据库打开和 schema 迁移，页面不再存在数据库就绪竞态。
+- App 启动初始化改为依赖 bootstrap 结果；移除了旧 `startupDatabase`、旧 SQLite 封装 `src/plugin/sqllite.js`、旧 `actions_bak.js` 和空 `request.js`。
+- 旧 Vuex action 改为**过渡兼容门面**（`src/store/actions.js`）：保留旧页面所需的函数名和 PascalCase 行结构，但全部调用新服务层；后续页面迁移完成后删除该门面。
+- 笔记完成/恢复已改走 `updateNoteCompletion`，不再用 `delNote(real:0)` 混用完成和删除语义；知识库删除仍按对象类型选择正确服务。
+- 已确认旧页面（首页、添加/编辑笔记、知识库/分类、搜索、日历）可通过新数据层完成基本流程。
+- 新增 Playwright 浏览器冒烟测试（使用本机 Chrome，无需另外下载浏览器）：`npm run test:e2e` 3/3 通过，覆盖启动、创建笔记并刷新持久化、创建知识库/分类并进入详情。
+- 生产构建已确认不打包浏览器 sql.js adapter，仅打包 Cordova SQLite adapter。
+
+### Phase 2c：资源存储基础（已建立）
+
+- 新增 `resource` / `note_resource` 的 Repository 与 `ResourceService`，已接入应用 bootstrap：
+  - 内容按 SHA-256 去重（`@noble/hashes`，不依赖 WebCrypto 安全上下文）；
+  - 资源相对路径固定为 `images/<sha256>.<ext>` / `files/<sha256>.<ext>`；
+  - 记录 MIME、字节数、原始文件名、创建时间；正文引用通过 `note_resource` 关联；
+  - 提供导入 bytes/blob、读取、创建 blob URL、替换笔记引用、孤儿资源 GC 接口。
+- 平台资源存储：
+  - Web：IndexedDB 新增 `resources` store（数据库版本升至 2），供开发/测试；
+  - Cordova：基于 File 插件在内部 `dataDirectory/resources` 读写，提供字节/Blob/blob URL 与删除能力。
+- 新增资源层测试：`tests/core/resourceService.test.js`、`tests/platform/webResourceStore.test.js`，覆盖去重、路径安全、错误码、引用更新、GC、IndexedDB 往返。
+- 当前单元/集成测试 87 个、浏览器 E2E 15 个，全部通过；`npm test` 已排除 Playwright 目录。
+- 现有正文/附件迁移尚未执行：旧 `RichTextView` 仍写原始 HTML，需在 Tiptap 内容格式落地后接入资源 ID。
+- 资源层接入后重新构建 Android APK 并在模拟器启动验证：Cordova 资源存储在 `files/resources` 下初始化成功，首页查询正常、无启动异常。
+
+### Phase 3a：新内容格式、清洗与旧 HTML 转换（已建立）
+
+- 定义新的 Tiptap 内容契约（HTML）：
+  - 图片为自定义 `resourceImage` 节点：只存 `data-resource-id` / `data-source-url`，不存运行时 URL；
+  - 附件为内联 `attachment` 节点：`data-resource-id`、`data-attachment-name`、`data-mime`；
+  - 待办为 Tiptap TaskList/TaskItem（`data-type=taskList/taskItem`、`data-checked`）；
+  - 站内笔记链接继续使用 `appnote:Id=<id>`，Tiptap Link 已配置允许 `appnote` 协议；
+  - 支持标题、引用、列表、颜色、高亮、对齐、表格。
+- 新增 `createContentExtensions()`，含 StarterKit（其中已含 Link/Underline）、TextStyle/Color/Highlight、TextAlign、Table 系列、TaskList/TaskItem、Placeholder、资源图片、附件。
+- 新增 `createContentCodec()`：使用 Tiptap 的 `generateJSON/generateHTML/generateText` 做无编辑器视图的 schema 规范化与纯文本提取（不依赖 DOM 挂载）。
+- 新增 `sanitizeContentHtml()`：DOMPurify 白名单清洗，限制协议（允许 http/https/mailto/tel/appnote 等），移除脚本、事件与危险 URL。
+- 新增 `convertLegacyHtml()`：
+  - `.checkdiv` → Tiptap TaskList/TaskItem（保留勾选状态与已有文字）；
+  - `.uploadfile` → attachment 节点元数据；
+  - `.appUrl` → `appnote:Id=` 链接；
+  - `.photobox` 解包、旧图片转换为资源节点元数据；
+  - `<font>`/背景色等旧内联样式转换为 color/mark；
+  - 图片/附件通过可注入的异步 resolver 转成资源 ID；未解析项保留 source 元数据并标记为占位，不保留可执行的 `src`。
+- 新增测试：`sanitize.test.js`、`legacyHtml.test.js`、`codec.test.js`，包含旧 HTML → 新 HTML → Tiptap schema 的端到端断言；该阶段共 25 个测试通过。
+- 尚未做：编辑器/阅读器 Vue 组件、页面切换、内容迁移批次服务与旧文件系统 resolver；这些接入前不会改变当前运行页面的数据。
+
+### Phase 3b：编辑器与阅读器组件（已建立，尚未接入页面）
+
+- 新增 `NoteEditor.vue`：
+  - 基于 Tiptap Vue 3，编辑内容只更新工具栏状态，不在每次 transaction 中序列化 HTML；保存时通过暴露的 `getHTML()` 获取；
+  - 底部工具栏：撤销/重做、H1–H3、粗斜体/下划线/删除线、文字颜色、高亮、无序/有序/待办列表、引用；
+  - 链接弹窗支持 http/https、mailto、tel、appnote 链接校验与编辑/删除；
+  - “更多”面板：插入/编辑 3×3 表格、对齐、插入时间、清除格式；
+  - 通过 NodeView 展示资源图片，资源缺失时显示占位；不把运行时 blob URL 写入文档。
+- 新增 `NoteReader.vue`：
+  - 渲染前 DOMPurify 清洗；
+  - 异步解析 `data-resource-id` 图片为 blob URL，并在序列化时移除运行时 `src`；
+  - 任务列表 checkbox 点击可切换并 emit 新 HTML；
+  - 站内链接、外部链接、附件、图片点击分别 emit 事件，交由页面处理。
+- 新增编辑器测试夹具与浏览器测试：
+  - `tests/fixtures/editor-harness.html` / `.js`（仅开发测试用，不进入生产包）；
+  - NoteEditor/NoteReader 组件单测；
+  - 浏览器工具栏格式化测试；
+  - 500 KB Word 风格 HTML 粘贴基准：当前无头 Chrome 约 336 ms，DOM 约 7,700 节点；设置 5 s 回归阈值用于捕获严重退化。
+- 当前暂未实现：笔记引用选择器、把粘贴图片落地为资源、旧内容在编辑/阅读页的双格式切换、旧内容/资源的完整迁移。页面仍使用旧编辑器，不会误写新格式。
+
+### Phase 3c：图片/附件插入、资源解析与引用同步（编辑器侧完成）
+
+- 平台媒体能力：
+  - Web：隐藏 `<input type="file">` 选择图片/文件、`capture` 拍照、`fetch` 下载网络图片；
+  - Cordova：`cordova-plugin-camera` 相册/拍照、`fileChooser + FilePath + Cordova File` 读文件、旧 `Downresource` 下载网络图片；
+  - Cordova 侧目前复用旧插件，后续由 `cordova-plugin-note-native` 的 SAF/MediaStore/HTTPS 下载替换。
+- `NoteEditor` 新增“插入图片或附件”面板：相册图片、拍照、网络图片、文件附件。
+- 图片导入经 SHA-256 去重写入资源存储，正文只插入 `resourceImage` 节点；附件插入内联 attachment 节点。
+- 浏览器 E2E 已验证：
+  - 通过文件选择器插入 PNG → 资源节点渲染为 blob URL；
+  - 序列化后的 HTML 只保留 `data-resource-id`，不含运行时 `src`；
+  - 文件附件插入并显示文件名；
+- 当前 9 个浏览器 E2E 全部通过。
+- 新增 `extractResourceIds()`：从正文提取、去重资源 ID；
+- `ResourceService.syncNoteReferencesFromHtml(noteId, html)`：保存正文后同步 `note_resource`，过滤不存在的资源 ID；6 项资源服务测试通过。
+- 新增 NoteReader 真实资源解析测试：图片能解析为运行时 blob URL，保存序列化时自动移除。
+- 页面保存会调用 `syncNoteReferencesFromHtml` 维护资源引用关系。
+
+### Phase 3d：AddNote / ViewNote 双格式接入
+
+- 新增 `AddNoteEditorView.vue`，作为新格式笔记/新笔记的编辑页：
+  - 标题输入、分类路径显示、NoteEditor 滚动区与底部工具栏；
+  - 支持 `Id` 编辑、`cpId` 复制、`aId`/`CyId`/`NCId` 位置上下文；
+  - 保存时写入 `ContentVersion=1`，创建或更新后同步 `note_resource`，提交列表刷新；
+- 新笔记固定 `State=1`（由 NoteService 保证）。
+- 仅包含图片/附件/空待办的笔记不再因纯文本为空而被误拒绝（`hasMeaningfulContent`）。
+- `AddNoteView.vue` 改为路由壳：
+  - `ContentVersion >= 1` 使用新编辑器；
+  - `ContentVersion = 0` 继续渲染原 `AddNoteLegacyView`；
+  - 加载/错误状态有明确展示与返回入口。
+- `ViewNoteView.vue` 支持双阅读器：
+  - `ContentVersion >= 1` 使用 `NoteReader`；
+  - `ContentVersion = 0` 保留旧 `RichTextView`；
+  - 新阅读器页面内链接、站内引用、图片预览、外部链接已接事件；
+  - 勾选任务后通过 `NoteService.updateContent` 保存正文并同步资源引用；
+  - 新阅读器使用 `richTextID` 作为节点 id，兼容现有截图入口（长截图升级阶段重写）。
+- Vuex 过渡门面补充 `ContentVersion`，让旧详情页可以判断阅读器类型。
+- `AddNote` / `ViewNote` 路由改为按需加载：首页启动包从约 1.26 MB 降到约 742 KB（minified）；编辑器与迁移转换共用 Tiptap 依赖 chunk（约 451 KB），仅进入编辑器或首次需要内容迁移时加载（后续 Phase 4a 继续拆分到约 331 KB）。
+- 新增浏览器 E2E：
+  - 新建笔记 → 首页列表 → 阅读器 → 编辑 → 保存 → 返回阅读器；
+  - 在新建页插入图片 → 保存 → 阅读器显示资源图片；
+  - 阅读器勾选任务 → 刷新 → 状态保留。
+- 当前新笔记已实际走 Tiptap；旧笔记在迁移完成前仍走旧编辑器，不会误标为新格式。
+- 尚待补齐：新阅读器附件打开/下载、旧数据与旧正文迁移、资源回收调度。
+
+### Phase 3e：粘贴图片转资源与笔记引用选择器
+
+- 编辑器粘贴管线：
+  - 只有剪贴板包含 `<img>` HTML 或文件时才接管，纯文本粘贴继续走 ProseMirror 默认快速路径；
+  - 复用旧 HTML 转换器导入图片：支持 `data:`、`blob:`、HTTP/HTTPS；
+  - 图片按资源服务导入并写入 `resourceImage`，不保留运行时 `src`；
+  - 非图片剪贴板文件转为附件节点；与 HTML 图片相同 SHA 的资源会去重；
+  - 导入失败保留占位并汇总提示，文本不会丢失。
+- 编辑器插入面板新增“插入笔记引用”：
+  - 弹出笔记选择器，支持标题/正文搜索；
+  - 选择后插入 `appnote:Id=<id>` 链接，显示笔记标题；
+  - 选择器请求带序号保护，输入会 debounce。
+- 新增测试：
+  - `dataUrlToBlob` 单测（base64、URL 编码、异常输入）；
+  - E2E：粘贴带 data URL 图片的 HTML → 资源节点、正文保留、无 `<img src>`；
+  - E2E：笔记选择器插入站内引用链接。
+
+### Phase 2c-2a：原生桥与旧数据库复制（已完成）
+
+- 新建项目自有插件 `android_plugins/cordova-plugin-note-native`：
+  - 插件 ID `cordova-plugin-note-native`，JS 桥 `window.NoteNative`；
+  - 首期实现 `prepareLegacyDatabase`：在 v2 数据库打开前，将旧
+    `getExternalFilesDir()/NoteDatabase.db` 复制到 `getDatabasePath()/NoteDatabase.db`；
+  - 同时复制可能存在的 `-wal` / `-shm` 文件；
+  - 仅当旧库存在、非空且目标库不存在时复制；旧库保留用于回滚和诊断。
+- `bootstrapApp()` 在打开新数据库前调用 `platform.prepareLegacyData()`。
+- Vuex 旧编辑器的 `updateNote` 显式写 `ContentVersion=0`，避免旧格式保存误标为新格式。
+- 新增 `scripts/android/make_legacy_fixture.mjs`，生成无 `user_version` 的 v1 结构数据库及旧图片/附件样例。
+- 模拟器端到端验证（Android 17 / API 37，4 KB 页）：
+  - 安装 `app-debug.apk` 后预置旧外部目录数据库和图片/附件；
+  - 启动后首页显示迁移过来的两条旧笔记；
+  - 从设备拉取内部 `NoteDatabase.db` 验证：`user_version=2`，`note` 表已有
+    `DeletedAt/PlainText/ContentVersion` 列，旧笔记 `ContentVersion=0`，数据完整；
+  - 说明旧 DB 复制和数据库迁移链路已打通，尚未执行旧 HTML/附件内容转换。
+
+### Phase 2c-2b：旧正文与旧资源内容迁移（已打通）
+
+- 新增内容迁移核心：
+  - `NoteRepository.listPendingContentMigration()` / `countPendingContentMigration()`；
+  - `migratePendingLegacyNotes()` 按 ID 批次转换 `SType=0` 且 `ContentVersion=0` 的笔记；
+  - 旧 HTML 经 `convertLegacyHtml()` + Tiptap codec 规范化，写入 `Content/PlainText/ContentVersion=1` 并同步 `note_resource`；
+  - 最终提交在共享写锁内重新读取原正文并校验，若迁移期间旧编辑器已保存则返回 `skipped`，避免覆盖用户修改。
+- 新增后台调度：
+  - App 首屏启动后延迟检查是否存在待迁移笔记；
+  - 存在时才动态加载 Tiptap codec 迁移 chunk，按 10 条一批并让出事件循环；
+  - 当前运行记录仅在控制台输出，尚未做迁移进度 UI。
+- 新增 Cordova 旧文件读取：
+  - 原生插件新增 `readFileBase64`，由 Java 直接读取旧外部文件/`content://`，绕过旧 filechooser/filepath/file 插件在 scoped storage 下的限制；
+  - 单文件上限 64 MB，超限文件保留占位；
+  - JS 侧提供 Cordova File API 回退，并处理旧路径前缀变化。
+- 修复 Cordova 资源图片显示：
+  - Cordova File 插件返回的 File 未必可被 WebView 的 `URL.createObjectURL` 接受；
+  - `CordovaResourceStore` 现在从字节重建真实 Blob，并应用资源 MIME；
+  - CSP 增加 `blob:` 允许图片来源。
+- 模拟器端到端验证（重新安装、预置 v1 数据库与应用 UID 下的旧图片/附件）：
+  - 迁移完成后两条旧笔记 `ContentVersion=1`；
+  - `resource` 表 2 条、`note_resource` 2 条；
+  - 内部资源目录生成对应图片和 PDF 文件；
+  - 打开迁移后的笔记，新阅读器可显示待办、附件、站内链接和资源图片；
+  - 记录页面 DOM 中的图片 `src` 为 `blob:`，`naturalWidth/naturalHeight=1`。
+- 已知边界：旧知识库描述不参与本次内容迁移；读取失败的文件会保留 `data-source-url` 占位；64 MB 以上旧附件当时不迁移。
+  后续 2026-12-22 已通过原生流式直写和本地占位后台修复解决本地旧附件，并在设置页提供远程旧网页图片重试。
+
+### Phase 1b-2a：原生生物识别与剪贴板替换（已完成）
+
+- `cordova-plugin-note-native` 新增：
+  - `isBiometricAvailable` / `biometricAuthenticate`：基于 `androidx.biometric:biometric:1.1.0`；
+  - API 30+ 使用强生物识别，较旧系统按版本使用弱生物识别并支持设备凭据回退；
+  - 取消、错误、锁定等结果映射为 `code/systemCode/message` 返回 JS；
+  - `copyText` / `pasteText` / `clearClipboard`。
+- JS 适配层：
+  - `src/plugin/fingerprint.js` 优先使用原生生物识别，移除旧插件回退；
+  - `src/plugin/clipboard.js` 优先使用原生剪贴板，浏览器开发环境回退到 `navigator.clipboard`。
+- 已卸载并从 `package.json` 移除：
+  - `cordova-plugin-android-fingerprint-auth`；
+  - `cordova-clipboard`；
+  - 删除过期的 `plugins/browser.json`，修复 Cordova 插件依赖解析失败。
+- 模拟器验证：
+  - 重新构建并安装 Android Debug APK 后应用正常启动；
+  - 旧指纹/剪贴板插件全局对象已不存在；
+  - 通过原生接口写入并读回剪贴板文本成功；
+  - 模拟器未录入生物识别凭据，可用性检查返回不可用（status=11），因此提示弹窗路径尚未做真实身份验证验收。
+
+### Phase 1b-2b：SAF 文件选择与原生 HTTPS 下载（部分完成）
+
+- `cordova-plugin-note-native` 新增：
+  - `pickFiles`：Android SAF `ACTION_OPEN_DOCUMENT`，支持 MIME 过滤、多选候选与 URI 元数据；
+  - `downloadFile`：Java 端 HTTPS 下载，手动校验重定向目标必须仍为 HTTPS，限制 64 MB，
+    返回 base64、文件名、MIME 与大小。
+  - `openFile` / `shareFile`：通过 FileProvider 授权临时读取 `content://`，启动系统打开/分享选择器；
+  - FileProvider 暴露应用 files/cache 和外部 files/cache 路径，未导出 Provider。
+- 新编辑器媒体路径切换到原生实现：
+  - 相册图片改走 SAF（拍照仍用相机插件）；
+  - 文件附件改走 SAF；
+  - 网络图片改走原生 HTTPS 下载；
+  - 网络图片输入与提示改为仅接受 HTTPS；
+  - 新阅读器点击附件会使用原生 `openFile` 打开资源文件；
+  - 旧 `fileOpener` 适配优先使用原生打开；
+  - 旧 filechooser/FilePath/Downresource 路径和旧编辑入口已在 1b-2c 移除。
+- 模拟器验证（API 37）：
+  - 在 Downloads 放置测试文件后通过原生 SAF 选择，得到
+    `content://com.android.providers.downloads.documents/...` 与正确名称/MIME；
+  - 使用 `readFileBase64` 读回 23 字节成功；
+  - 原生 HTTPS 下载 `https://example.com/` 成功返回 577 字节 HTML；
+  - 对迁移后的 PDF 资源调用原生 `openFile` 返回成功，FileProvider URI 转换和系统 Intent 启动路径可用；
+  - 应用启动无异常。
+- 新增适配层单测，覆盖 SAF 图片选择、取消、HTTPS 下载与 HTTP 拒绝。
+- 当时的 MediaStore/SAF 导出、权限插件替代和安全源切换已在后续阶段完成。
+
+### Phase 1b-2c：旧编辑器退场、按需转换与旧文件插件清理（已完成）
+
+- 删除旧版笔记页面与富文本组件：`AddNoteLegacyView.vue`、`RichTextView.vue`、旧 `camera.js`；
+  `AddNote` 和 `ViewNote` 现在只使用 Tiptap 编辑器与新的阅读器。
+- 新增按需转换：
+  - 核心层抽出单篇 `migrateLegacyNote()`，后台批处理与按需转换共用同一套转换和原子提交逻辑；
+  - 应用层新增 `migrateLegacyNoteOnDemand(noteId)`，动态加载 Tiptap 转换依赖；
+  - 打开 `ContentVersion=0` 的旧笔记时，`AddNote`、`ViewNote` 会先显示“正在转换旧笔记”，
+    转换完成后重新加载并渲染新编辑器/阅读器；后台迁移调度继续保留。
+  - 模拟器验证：将笔记重置为 `ContentVersion=0` 后打开阅读器，转换后正文正常显示；
+    打开编辑器路径同样自动转换并进入 Tiptap。
+- 修复 `ViewNote` 重复加载：
+  - 旧 `onUpdated` 在每次响应式更新后重新请求笔记，新增“先置加载状态”后形成循环；
+  - 改为监听 `route.query.Id` / `route.query.date`，并移除 `updateNote` 过渡 action。
+- 知识库保存修复：
+  - `AddCategoryView` 原先借调 `updateNote` 更新知识库，现改为独立的 `updateKnowledgeBase` action；
+  - 模拟器通过知识库编辑页修改标题/描述并确认保存，重新查询得到新值。
+- 旧文件插件退场：
+  - 卸载 `cordova-plugin-filechooser`、`cordova-plugin-filepath`、`cordova-plugin-downresource`、
+    `cordova-plugin-file-opener2`，删除本地 Downresource 插件源码；
+  - `cordovaMedia` 删除旧选择/路径/下载回退，`file.js` 收敛为截图和原生 `fileOpener`；
+  - `cordova-plugin-android-permissions` 暂时保留，仅用于旧截图导出，待长截图改造替换。
+- 回归结果：单元/集成测试 42 个、浏览器 E2E 12 个（新增知识库编辑用例）；API 37 模拟器完成上述按需转换与知识库编辑验证。
+
+### Phase 1b-2d：CSP、网络配置、权限清理与锁屏设置迁移（已完成）
+
+- CSP 收紧：
+  - `index.html` 不再写死宽松策略，由 Vite 插件按开发/生产模式注入；
+  - 生产策略：`script-src 'self' 'wasm-unsafe-eval'`、`style-src 'self' 'unsafe-inline'`、
+    `img-src 'self' data: blob:`、`font-src 'self' data:`、`media-src 'self' blob:`、
+    `connect-src 'self'`、`object-src 'none'`、`frame-src 'none'`、`base-uri 'self'`、`form-action 'self'`；
+  - 开发模式额外允许 Vite HMR 的本地 WebSocket 和浏览器适配器所需的远程 HTTPS 资源；
+  - `'wasm-unsafe-eval'` 仅用于浏览器测试适配器的 SQL.js WebAssembly，不再使用 `'unsafe-eval'`。
+- Android 网络与权限：
+  - `network_security_config` 改为禁止明文流量，只信任系统 CA；
+  - 移除 `requestLegacyExternalStorage`、`REQUEST_INSTALL_PACKAGES`、`REQUEST_DELETE_PACKAGES`、
+    `READ_MEDIA_IMAGES`、`READ_MEDIA_VIDEO` 以及 `allowFileAccessFromFileURLs` /
+    `allowUniversalAccessFromFileURLs` 偏好；
+  - 重新生成 Android 平台工程以清除旧的 Manifest 残留，最终清单只保留 INTERNET、
+    ACCESS_NETWORK_STATE、CAMERA、USE_BIOMETRIC。
+- 应用锁设置迁移：
+  - 新增 `migrateLegacyWebSettings()`，在仍使用旧 `file://` 源时把 `openFingerprint`
+    迁入 `app_setting`，并写入迁移标记、删除旧 localStorage 键；
+  - `App.vue` 与 `SettingView.vue` 改为读写数据库设置；
+  - 开启锁屏前检查生物识别/设备凭据可用性，不可用时拒绝开启并恢复开关；
+  - 新增 3 个单元测试覆盖迁移、标记防重复覆盖和无旧值场景。
+- 验证：
+  - 单元/集成测试 45 个、浏览器 E2E 12 个通过；
+  - API 37 模拟器在生产 CSP 下启动、打开迁移后的笔记、读取附件资源正常；
+  - 在禁止明文流量后，原生 HTTPS 下载 `https://example.com/` 仍成功；
+  - 模拟器未录入生物识别时，设置页开关拒绝开启并提示错误；
+  - 单元测试全部通过，Android Debug APK 重新构建并安装成功。
+- 安全源切换和直接升级用户的旧 localStorage 迁移在 1b-2e 完成；截图权限插件与旧截图导出已在 Phase 5 替换。
+
+### Phase 1b-2e：安全源切换与旧 file 源存储桥接（已完成）
+
+- 从 `config.xml` 移除 `AndroidInsecureFileModeEnabled`，Cordova WebView 改为从
+  `https://localhost` 加载。
+- `cordova-plugin-note-native` 新增 `readLegacyOriginStorage`：
+  - 在主 WebView 之外创建 1x1 不可见 WebView，仅加载本地 `legacy-origin-storage.html`；
+  - 允许文件访问和 DOM Storage 以读取旧 file 源 localStorage，禁用网络加载；
+  - 通过 `@JavascriptInterface` 返回所有键值，10 秒超时后回收 WebView。
+- 应用启动时新增 `copyLegacyOriginStorage()`：
+  - 切到 https 后读取旧 file 源存储，仅复制 `openFingerprint` 和 `cy_*`（分类树展开状态）；
+  - 写入独立标记 `legacyOriginStorageCopiedV1`，不会覆盖已有数据库设置；
+  - 先复制旧源存储，再执行锁屏设置迁移；桥接失败或不支持时跳过该次设置迁移，保留下次重试；
+  - 旧 file 源存储只在 local `file://` 构建和直接升级场景中被读取。
+- 模拟器 API 37 验证：
+  - 安全源下 `location.protocol === 'https:'`，地址为 `https://localhost`；
+  - 旧 file 源设置的探针 `openFingerprint=true` 和 `cy_legacy_probe` 被桥接读取；
+  - 新源 localStorage 中保留了 `cy_legacy_probe`，`openFingerprint` 被迁移逻辑移除；
+  - 笔记阅读器、迁移后内容、数据库和内部资源目录正常，原生 HTTPS 下载仍成功。
+- 回归结果：单元/集成测试 47 个、浏览器 E2E 12 个；Android Debug APK 构建并安装成功。
+
+### Phase 4a：应用内 ZIP 备份/恢复 MVP（部分完成）
+
+- 引入 `fflate`，在 `src/core/backup/` 实现备份格式与应用锁无关的归档逻辑：
+  - ZIP 包含 `manifest.json`、`database.json` 和 `resources/...`；
+  - 导出 `note`、`note_category`、`resource`、`note_resource`、`app_setting` 五张表；
+  - 恢复时先校验资源 SHA-256/大小，再在共享写锁和单个数据库事务内替换数据；
+  - 失败时数据库事务回滚；已写入的新资源文件只可能成为孤儿文件，不会破坏当前数据。
+- 平台能力：
+  - Cordova：`CordovaBackupFiles` 管理应用内备份目录；新增原生 `exportFile`（SAF 创建文档）与
+    `copyContentUriToCache`（SAF 选中文件复制到缓存），手动导出/导入不走 base64 大文件桥；
+  - Web：IndexedDB 备份存储 + 文件选择/浏览器下载；
+  - 设置页新增“自动备份 / 立即备份 / 从文件恢复”入口，可查看并恢复最近自动备份。
+- 自动备份：
+  - App 启动约 3 秒后检查一次，仅 Cordova 执行；比较最新自动备份的 UTC 时间戳，间隔不足 24 小时跳过；
+  - 成功后保留最近 7 份，清理更旧的 `auto-*.zip`；页面关闭后不存在后台任务；
+  - 文件名使用 UTC 毫秒时间戳，避免时区与排序歧义。
+- 安全源刷新修复：
+  - Cordova 的 https asset loader 不提供 SPA 回退，历史模式下在 `/Setting` 刷新会加载失败；
+  - 路由改为 `createWebHashHistory`，安全源下页面刷新和恢复后的重新加载均可正常回到应用。
+- CSP 图标字体修复：
+  - Vant 图标字体 CSS 含远程 `at.alicdn.com` 回退，收紧 CSP 后产生告警；
+  - 构建时移除该远程回退，图标使用 CSS 内嵌 woff2；生产 CSP 无需放开第三方字体域名。
+- 启动包拆分：
+  - 知识库详情页（Ant Design Vue Tree）改为路由按需加载，全局 Tree 注册和 Ant Reset 样式移入该页面；
+  - 主入口 chunk 约 331 KB（minified），CategoryDetailView chunk 约 171 KB，Tiptap 依赖 chunk 约 451 KB。
+- 验证：
+  - 单元/集成测试 52 个、浏览器 E2E 12 个通过；
+  - API 37 模拟器验证：首次启动自动生成 `auto-*.zip`；设置页显示自动备份时间；
+    手动导出 ZIP 到 Downloads 成功；既能从自动备份恢复，也能从 SAF 选择 ZIP 恢复并重新加载；
+    恢复后临时添加的笔记被正确移除。
+- 当时仍待完成；旧版 ZIP/文件夹导入、恢复前回滚快照、跨 schema 备份兼容以及恢复后资源清理/资源 GC 调度
+  已在后续小节实现，备份压缩优化见 Phase 4f，进一步性能验证仍待继续。
+
+### Phase 4b：旧版应用 ZIP 与文件夹导入（已完成）
+
+- 新增核心识别 `src/core/backup/legacyImport.js`：在 ZIP 中定位旧版 `NoteDatabase.db`，推导旧文件根目录，
+  过滤 `-wal/-shm` 与 macOS 元数据，并拒绝缺少数据库、多个数据库及路径穿越的文件。
+- 导入流程 `src/app/legacyBackupImport.js`：
+  - 使用新的原生 `copyFileToDatabase` 将旧数据库复制为临时数据库文件，通过独立的
+    `CordovaSqliteDatabase` 连接校验并离线执行 `runMigrations`；
+  - 读取迁移后的 `note` / `note_category`，补全旧笔记的 `PlainText`；当前 `app_setting` 原样保留；
+  - 在替换当前数据前自动生成一份当前格式的安全自动备份，并遵守现有 7 份保留策略；
+  - 将 ZIP 中的旧文件按原相对路径写入当前 `externalDataDirectory`，随后在共享写锁和单个事务内替换
+    `note`、`note_category`、`resource`、`note_resource`；
+  - 重新加载后，旧笔记继续走既有的后台/按需内容转换，把旧图片和附件导入应用私有资源目录。
+- 新增设置入口“从旧版备份恢复”，使用既有 SAF 文件选择；导入完成会提示笔记数量并重新加载。
+- 旧版文件夹：新增原生 `pickLegacyFolderZip`，通过 `ACTION_OPEN_DOCUMENT_TREE` 选择目录后用
+  `DocumentsContract` 递归读取，按原相对路径写入应用缓存 ZIP（限制 20,000 个文件、512 MB、32 层），
+  JS 读取后复用同一识别/导入流程；设置页新增“从旧版文件夹恢复”，同样保留当前设置。
+- 验证（API 37，真实 SAF 选择器）：
+  - 导入含 2 条旧笔记、旧图片和旧 PDF 附件的 ZIP；
+  - 通过目录树选择 `/sdcard/Download/legacy-folder`，同样成功导入 2 条旧笔记及图片/附件；
+  - 首页只剩导入的 2 条旧笔记，旧笔记随后转换为 `ContentVersion=1`，图片和附件分别生成资源记录；
+  - 旧图片/附件文件进入应用私有 `files/resources/images|files/`，临时数据库与缓存文件已清理；
+  - 导入前自动生成安全快照：ZIP 路径为 `auto-20261221-144118629.zip`，文件夹路径为
+    `auto-20261221-150216649.zip`；导入后缓存临时 ZIP 和临时数据库均已清理。
+- 待继续：大批量导入/导出进度仍需补；备份压缩优化见 Phase 4f。
+
+### Phase 4c：恢复前回滚快照（已完成）
+
+- `src/app/backupManager.js` 的 `restoreFromBytes()` 在替换数据前调用 `runAutoBackup()`，为手动恢复和
+  自动备份恢复生成当前格式的回滚快照；快照创建失败会中止恢复，不静默跳过。
+- 验证（API 37）：在自动备份列表选择一个文件恢复，恢复前新增
+  `auto-20261221-150406734.zip`，恢复完成后应用重新加载，原自动备份仍可列出。
+- 当前格式的备份兼容性由 Phase 4e 补齐。
+
+### Phase 4d：恢复后资源清理与资源 GC 调度（已完成）
+
+- `restoreBackupArchive()` 在事务提交后比较恢复前后的 `resource.RelPath`，删除旧数据库跟踪但新数据不再引用的
+  资源文件；清理失败只记录在结果的 `cleanupFailures` 中，不回滚已成功的恢复。
+- 旧版 ZIP/文件夹导入在替换数据后删除切换前的私有资源文件；当前数据已由导入前的安全自动备份覆盖。
+- 新增 `src/app/resourceGcScheduler.js`：
+  - App 启动并在路由就绪后约 8 秒调度，一次进程只运行一次；
+  - 用 `app_setting.resourceGcLastRunAt` 限制 24 小时一次；
+  - 清理创建超过 24 小时且没有任何 `note_resource` 引用的资源，每次最多 200 个；
+  - 同时扫描存储目录，清理没有任何 `resource` 数据行的历史孤儿文件，每次最多 200 个；
+  - 不创建后台常驻任务，只依赖共享写锁，避免与应用内导入/恢复并发。
+- 存储列举能力：Cordova 资源存储新增递归 `listPaths()`，Web 资源存储使用 IndexedDB `getAllKeys()`；
+  `ResourceRepository.listAllRelPaths()` 提供当前被数据行跟踪的路径集合。
+- GC 重试：`listOrphans()` 不再过滤 `DeletedAt` 行，避免删除文件失败的资源被标记后永久跳过后续清理。
+- 测试：`backupArchive.test.js` 覆盖恢复后旧资源文件删除；`resourceGcScheduler.test.js` 覆盖 24 小时间隔、
+  24 小时保留期和 limit 参数；`resourceService.test.js` 覆盖无数据行文件的清理和删除失败后的重试；
+  `cordovaResourceStore.test.js` 覆盖嵌套资源路径列举。
+- 设备验证（API 37）：在 `files/resources/images/` 放入无数据行的 `untracked-gc-test.png`，
+  将 `resourceGcLastRunAt` 置 0 后启动；调度运行后该文件被删除，已跟踪的图片资源保留。
+- 说明：旧 `externalDataDirectory` 中的 v1 导入源文件仍保留为迁移/诊断源，不属于应用私有资源存储 GC。
+- 无（备份兼容性已在 Phase 4e 实现）。
+
+### Phase 4e：跨 schema 备份兼容（v1→v2）
+
+- `parseBackupArchive()` 现在接受 `schemaVersion` 在 1 到当前版本之间的备份：
+  - 当前 v2 备份保持原有严格表/字段校验；
+  - v1 备份按 v1 表结构（`note`、`note_category`，可选的 `note_version` 被忽略）校验后转换为 v2：
+    - 补 `DeletedAt`、`PlainText`、`ContentVersion=0`；
+    - v1 知识库/分类的 `State=0` 转换为 `DeletedAt` 时间戳并恢复 `State=1`；完成笔记的 `State=0` 保持不变；
+    - 缺失的 `resource`、`note_resource`、`app_setting` 以空表恢复。
+  - 版本不一致、高于当前版本或缺少当前版本迁移函数时拒绝恢复。
+- 新增单元测试构造 v1 ZIP 备份并走完整恢复，验证已完成笔记、已删除知识库/分类、表替换和清理后的当前数据。
+- 仍未做的部分：未来 schema 版本需要在 `migrateBackupTables()` 增加对应迁移函数；v1 备份中的旧 HTML 内容在恢复后继续走既有
+  `ContentVersion=0` 后台转换。
+
+### Phase 4f：备份压缩策略优化
+
+- `createBackupArchive()` 对资源条目使用按文件压缩策略：
+  - 已压缩 MIME（JPEG/PNG/WebP/GIF/HEIC/AVIF、音频/视频、PDF、ZIP/gzip/7z/RAR）以 ZIP store（level 0）写入，避免大附件被重复 deflate；
+  - 其他资源、`manifest.json` 和 `database.json` 继续使用默认 deflate。
+- 新增单元测试：备份包含 `image/png` 和 `text/plain` 资源时，解压过滤回调可分别观察到压缩方法 0 和 8；
+  现有备份/恢复往返、资源校验和迁移测试继续通过。
+- 待继续：大备份的进度提示、进一步性能基准验证和压缩比调优。
+
+### Phase 5：长截图升级（已完成主体）
+
+- 删除旧 `cutImage`/`saveImage` 和 `cordova-plugin-android-permissions`；`src/plugin/file.js` 只保留
+  原生 `fileOpener`。
+- 新增 `src/plugin/longScreenshot.js`：
+  - 截图前等待字体和内容图片就绪，使用 `html2canvas-pro` 对阅读器内容按 1200 CSS 像素高度分段渲染；
+  - 长图模式按最终像素上限动态选择缩放比例，内容过长时提示改用 PDF；
+  - 分段 JPEG 写入应用缓存，原生插件完成合成，不再在 JS 中创建超长画布；
+  - 支持“保存为长图”和“导出 PDF”，导出后在缓存中清理临时文件。
+- 原生新增：
+  - `composeLongImage`：逐段回放位图到最终长图并压缩为 JPEG；
+  - `createPdfFromImages`：每段生成一页 PDF，使用 `PdfDocument` 输出；
+  - `saveFileToMediaStore`：Android 10+ 写入
+    `Pictures/NoteApp`（图片）或 `Download/NoteApp`（PDF），Android 7–9 自动退回 SAF 导出。
+- 界面：ViewNote 的“笔记截图”入口改为“导出长截图”，再选择“保存为长图”或“导出 PDF”。
+- 进度反馈：`exportLongScreenshot()` 支持 `onProgress`，ViewNote 显示分段渲染、合成和保存进度覆盖层；
+  进度文案映射在 `src/app/longScreenshotProgress.js`，并新增插件和文案单元测试。
+- 模拟器验证（API 37，70 节超长笔记）：
+  - 成功生成 728×21958 的长图，保存到 `/sdcard/Pictures/NoteApp/`；
+  - 成功生成 10 页 PDF，大小约 7.98 MB，保存到 `/sdcard/Download/NoteApp/`；
+  - 人工检查长图从第 1 节到第 70 节完整，无重复或截断。
+- 进度设备验证（API 37，30 节、内容高度 8264 CSS px、7 个渲染分段）：覆盖层依次显示准备、分段 1/7 至 6/7、
+  合成、保存；导出成功并提示“长截图已保存到相册”，保存文件为 742×16528 JPEG。
+- 待继续：压力场景下分段渲染耗时仍约 40–45 秒，后续可调整分段策略优化；Android 7–9 的 SAF 回退仍需设备矩阵验证。
+
+### Phase 6a：应用锁启动门禁与后台重入
+
+- `src/App.vue` 增加全屏启动检查层和锁屏覆盖层：
+  - 开启 `openFingerprint` 时，启动阶段先隐藏内容，生物识别成功后才开始路由、自动备份和资源 GC 调度；
+  - 验证取消、失败或设备无可用生物识别时不再直接退出，而是保留锁屏并提供“验证身份”和“退出应用”；
+  - 返回应用时读取最新设置，后台停留超过 30 秒才重新验证，30 秒内短暂切换不重复弹窗；
+  - 锁屏层覆盖整个路由和底部导航，取消验证不会显示笔记内容。
+- 新增 `src/app/appLockPolicy.js`，封装 30 秒重入宽限期和生物识别错误到用户提示的映射。
+- 设备验证（API 37）：
+  - 失败路径：临时将 `openFingerprint` 设为 `true`，无可用生物识别/设备凭据时显示锁屏且不显示笔记内容，
+    提供重试/退出入口；
+  - 成功路径：为模拟器设置 PIN 后，通过 BiometricPrompt 的设备凭据入口输入 PIN，锁屏覆盖层消失并正常进入首页；
+    测试后恢复 `openFingerprint=false` 并清除模拟器 PIN。
+  - 后台重入：解锁进入首页后按 Home 退到后台 35 秒，再返回应用；应用进程 PID 保持不变，锁屏覆盖层重新出现并调起
+    BiometricPrompt，输入 PIN 后再次解锁；测试后恢复 `openFingerprint=false` 并清除模拟器 PIN。
+  - 指纹路径：在模拟器设置中登记 1 枚虚拟指纹（PIN 保护），将 `openFingerprint` 设为 `true` 后启动；
+    通过 `adb emu finger touch` 模拟触摸完成 BiometricPrompt 指纹认证，锁屏覆盖层消失并进入首页；
+    验证后恢复 `openFingerprint=false`，清除 PIN 并确认已登记指纹数为 0。
+- 待继续：真机上的设备凭据/指纹与后台重入验证；当前锁屏不阻止系统截屏/最近任务预览。
+
+### Phase 6b：新建/编辑笔记的分类选择器（已完成）
+
+- `src/views/notes/AddNoteEditorView.vue` 的分类标签改为按钮，打开 Vant ActionSheet 分类选择器：
+  - 加载当前未删除的知识库及其分类；
+  - 选项包含“未分类”、“知识库/未分类”和“知识库/分类”；
+  - 标记当前位置为“当前”，选择后立即更新编辑页位置；
+  - 保存时继续通过既有 `parentId` / `categoryId` 校验与落库。
+- 新增 `src/app/noteLocationOptions.js` 统一构造分类选项，补充单元测试；浏览器 E2E 新增
+  “新建笔记选择知识库分类”用例。
+- 验证：单元/集成测试 64 个、浏览器 E2E 13 个通过；API 37 WebView 实际加载
+  “设备分类测试库/未分类、设备分类测试库/设备分类甲”选项并成功选择。
+- 已知限制：分类选项为扁平列表，暂不支持移动已有笔记的拖动排序或树形多级分类；知识库/分类本身仍是两级结构。
+
+### Phase 6c：笔记删除与完成状态分离（数据语义已完成）
+
+- `NoteRepository` 新增 `softDelete(id, timestamp)`；`NoteService.deleteNote()` 改为写入 `DeletedAt`，不再物理删除笔记行。
+- 完成状态继续使用 `State`（1=待完成，0=已完成），删除只改 `DeletedAt`；笔记列表、搜索、分类/知识库计数继续过滤
+  `DeletedAt = 0`。
+- 资源引用 `note_resource` 在软删除时保留，便于后续回收站恢复；因此被软删除笔记引用的资源暂不会被 GC 回收。
+- 验证：单元/集成测试 65 个通过；API 37 上将笔记设为已完成（State=0）后删除，数据库保留该行并写入 DeletedAt，
+  可见查询数量为 0，`getNoteById` 返回空对象。
+- 后续已由 Phase 6d 实现回收站/恢复/永久删除；分类/知识库删除只统计未删除笔记，恢复时若父级/分类已失效，
+  `restoreNote()` 会将笔记回退到未分类。资源清理仍由后续 GC 完成。
+
+### Phase 6d：已完成与回收站视图
+
+- 数据层新增：
+  - `NoteRepository.listDeleted()` / `restore()` / `permanentlyDelete()`；
+  - `NoteService.listDeletedNotes()`；`restoreNote()` 在父级/分类失效时回退到未分类；`permanentlyDeleteNote()`
+    只允许永久删除回收站中的笔记，资源引用随外键级联删除。
+- 新增 `src/views/notes/NoteArchiveView.vue`（路由 `/Archive`，通过 `NewNote` 覆盖层打开）：
+  - “已完成”页支持打开笔记、恢复为待完成；
+  - “回收站”页支持恢复和带确认的永久删除；
+  - 设置页新增“已完成”“回收站”入口，分别以 `tab=completed` / `tab=trash` 打开。
+- 验证：单元/集成测试 67 个、浏览器 E2E 14 个通过；`archive.spec.js` 覆盖从设置页进入两个 Tab、
+  恢复已完成笔记、恢复回收站笔记和永久删除确认流程。
+- API 37 设备验证：设置页可进入“笔记管理”，已完成/回收站两个 Tab 能展示对应笔记并显示恢复/永久删除操作。
+- 待继续：列表尚无分页/加载更多，永久删除后的资源文件等待后续 GC 清理。
+
+### Phase 6e：搜索分页验证与 TabBar 路由 meta
+
+- 搜索结果：新增 `tests/e2e/search.spec.js`，创建 21 条匹配笔记并验证首屏 20 条、滚动后加载到 21 条。
+  现有实现对 QueryItem 变化会把内部 `Lazyload` 置为 false，分页路径可用；历史 `lz` 查询参数暂保留。
+- TabBar 可见性改用路由 `meta.hideTabBar`：
+  - `/AddNote`、`/ViewNote`、`/AddCategory`、`/CategoryDetail`、`/Search`、`/Archive` 标记隐藏；
+  - `App.vue` 根据当前路由、应用锁和启动检查计算 `showTabBar`；
+  - 删除 `SelectTabBar` mutation、`CurTabbarIndex`/`PreTabbarIndex` 状态和 `IsShowTabBar` getter，移除所有页面的手动 TabBar 生命周期调用。
+- 验证：单元/集成测试 67 个、浏览器 E2E 15 个通过；E2E 断言首页显示 TabBar、Search/Archive 隐藏；
+  API 37 设备验证 `/#/` 显示、`/#/Search` 与 `/#/Archive` 隐藏、返回首页重新显示。
+
+### Phase 6f：P2 收尾与问题清单状态同步
+
+- P2-1：移除未使用的 `SearchNote` 路由出口、未使用的全局 Vant 组件注册、`CategoryView` 未启用的删除逻辑、
+  未使用的 `getCategoryById` action；列表 `v-for` 的 key 由 `index` 改为业务 `Id`（笔记、知识库、分类、笔记侧栏）。
+- P2-4：确认 `ViewNoteView` 已通过 `watch(route.query.Id/date)` 加载，不存在旧的 `onUpdated` 重载路径。
+- P2-9：分类路径由 `noteRepository` 的 join 实时派生，已有分类重命名后 `categoryPath` 更新的测试。
+- P2-5：确认迁移 v2 已包含笔记/分类/资源外键索引；搜索分页由 Phase 6e E2E 覆盖；LIKE 模糊搜索保留，暂不启用 FTS。
+- P2-2：同步 `docs/ARCHITECTURE.md` 的 P0/P1/P2 状态表；历史章节保留升级前背景。
+- 验证：单元/集成测试 70 个、浏览器 E2E 15 个通过，lint 0；Android Debug APK 构建、安装，阅读页 smoke 正常。
+
+### Phase 7a：发布签名 P0-1 修复（仓库内密钥已移除）
+
+- 从受跟踪路径删除 `build-apk.json`、`build-aab.json`；旧 `my-release-key.keystore` 移到未跟踪的
+  `release-local/`，`.gitignore` 增加 `build-apk.json`、`build-aab.json`、`*.keystore`、`*.jks`、
+  `*.p12`、`release-signing.properties` 和 `release-local/`。
+- 新增 `scripts/android/build-release.mjs`，发布脚本只接受环境变量
+  `NOTEAPP_KEYSTORE_PATH`、`NOTEAPP_KEYSTORE_PASSWORD`、`NOTEAPP_KEY_ALIAS`、`NOTEAPP_KEY_PASSWORD`
+  （可选 `NOTEAPP_KEYSTORE_TYPE`）；签名配置只写入系统临时目录并在结束时删除，同时清理 Cordova
+  写出的 `platforms/android/release-signing.properties`，不写入仓库。
+- `package.json` 增加 `release:apk` / `release:aab`，原批处理脚本改为调用该 Node 入口。
+- 新增 `docs/RELEASE.md`，说明密钥生成、仓库历史清理、CI Secret、签名迁移和发布前检查。
+- 验证（临时测试 keystore，仅用于验证后已删除）：
+  - 未设置环境变量时脚本在构建前以 `missing environment variable NOTEAPP_KEYSTORE_PATH` 失败；
+  - release APK 约 8.8 MB，产物通过 `apksigner verify`，APK Signature Scheme v2 有效；
+  - release AAB 约 6.6 MB，构建成功；
+  - Cordova 生成的 `platforms/android/release-signing.properties` 已清理，随后 Debug 构建成功；
+  - 构建结束后系统临时目录没有遗留签名配置，仓库根目录没有签名文件。
+- 待完成：旧 key 仍在 Git 历史中且已泄露，正式发布前必须轮换并清理历史；如果旧 key 已分发包，
+  需要处理签名变更的升级路径。CI 签名发布仍是后续工作。
+
+### Phase 7b：lint 清零与 CI 基线
+
+- 全量 `npm run lint` 清零（此前 10 个 error、6 个 warning）：
+  - 重写 `src/util/path.js` 的 MIME 映射，修复 PNG/GIF 误判、重复 case 和 `.equb` 错误 MIME，
+    并新增 `tests/util/path.test.js` 覆盖大小写图片扩展名、文档和电子书；
+  - 清理 `calendar.js` 的无用赋值、`util/config.js` 的全局 `cordova` 访问、`SearchView` 的保留组件名，
+    以及旧页面/构建 hook 的未使用参数和导入。
+- 新增 `.github/workflows/ci.yml`：push/PR 执行 lint、单元/集成测试、Playwright E2E 和 Web 构建；
+  E2E 失败时上传 `test-results` / `playwright-report`。
+- CI 新增独立 `android` job：安装 JDK 21、Android SDK 36/build-tools 36，恢复 `platforms/android`，
+  执行 `npm run android:debug`、`npm run verify:apk`，并上传 Debug APK artifact。
+- 新增 `scripts/android/verify-apk-16kb.mjs` / `npm run verify:apk`：解析 APK 中每个 `.so` 的 ELF PT_LOAD
+  对齐，并运行 `zipalign -c -P 16 -v 4`；本地 Debug APK 验证通过（4 个 ABI 均为 16384）。
+- 验证：全量 lint 0 问题；单元/集成测试 57 个、浏览器 E2E 12 个通过；签名清理后的 Debug APK 构建成功。
+- 待完成：CI workflow（含 Android job）尚未在 GitHub 远端实际运行；签名密钥轮换/历史清理、设备矩阵和发布回归仍待继续。
+
+### Phase 7c：无旧密钥的 Release 签名验证
+
+- 使用系统临时目录中的一次性测试 keystore（JKS）通过
+  `NOTEAPP_KEYSTORE_PATH`/`NOTEAPP_KEYSTORE_PASSWORD`/`NOTEAPP_KEY_ALIAS`/`NOTEAPP_KEY_PASSWORD` 完成：
+  - `npm run release:apk`：Release APK 构建成功，`apksigner verify` 通过（APK Signature Scheme v2），
+    signer 为临时测试证书；
+  - `npm run verify:apk -- --apk=...`：4 个 ABI 的 `.so` 均 16 KB 对齐，`zipalign -P 16` 通过；
+  - `npm run release:aab`：AAB 构建成功，`jarsigner -verify` 返回 0。
+- 验证过程中发现并修复 `config.xml` 根节点的 `xmlns:android` 拼写：
+  由 `http://android.com` 改为 `http://schemas.android.com/apk/res/android`，Release lint 的
+  `NamespaceTypo` 错误消失。
+- 验证后删除临时 keystore 与 release 产物，确认 `platforms/android/release-signing.properties` 不存在；
+  Debug APK 重新构建、校验并安装启动正常。该测试密钥没有写入仓库或 Git 历史，也没有替代旧密钥轮换。
+- 在 v1 备份兼容、备份压缩策略和 Locale 修复完成后再次使用新的临时密钥复验：Release APK 仍通过
+  APK Signature Scheme v2，Release lint `NamespaceTypo` 为 0，4 个 ABI 的 `.so` 仍为 16 KB 对齐，
+  `zipalign -P 16` 通过，AAB 的 `jarsigner -verify` 返回 0；临时密钥和 release 产物再次删除，
+  `release-signing.properties` 未残留，Debug APK 重新安装启动正常。
+
+### Phase 7d：Android lint 与 Locale 修复
+
+- 运行 `./gradlew -p platforms/android :app:lintDebug`：修复前 0 error、21 warning。
+  - `NoteNativePlugin.java` 中 3 处 `toLowerCase()` 未指定 Locale；改为 `Locale.ROOT`，避免土耳其语等区域下的扩展名/格式判断问题。
+  - 修复后 0 error、18 warning；剩余 warning 来自第三方 Cordova 插件/模板资源（如 `DefaultLocale`、`IconDuplicatesConfig`、
+    `ObsoleteSdkInt` 等），没有 `NewApi` 错误。
+- CI 的 Android job 增加 `lintDebug`，并检查报告是否包含 `: Error:`；有 error 时使 job 失败。
+- 修复后 Debug APK 重新构建、安装启动正常，`window.NoteNative` 可用，16 KB 校验通过。
+
+### 最终候选验证（Round 40）
+
+- JS lint：0 问题。
+- 单元/集成测试：87 个通过；浏览器 E2E：15 个通过。
+- Android Debug APK：构建、安装、启动正常；`npm run verify:apk` 通过（4 个 ABI 的 PT_LOAD 对齐和 `zipalign -P 16`）。
+- 16 KB 页运行时验证：API 37 x86_64 16 KB 页模拟器（`getconf PAGE_SIZE=16384`）上 Debug APK 安装、启动、
+  SQLite 原生库加载以及创建并持久保存笔记通过，详见下文。
+- Android lint：0 error、18 个来自第三方 Cordova 插件/模板的 warning。
+- Release APK/AAB：用一次性临时密钥构建并校验（APK Signature Scheme v2、AAB `jarsigner -verify`、16 KB 校验），
+  临时密钥与产物已清理，`release-signing.properties` 不存在。
+- 尚未关闭的发布阻塞项：正式签名密钥轮换与 Git 历史清理、GitHub Actions 远端首次运行、
+  Android 7–9 与 11–16 设备矩阵/安装升级回归、真机应用锁验证，以及大备份/超长长截图的进一步性能验证。
+
+### 真机升级验证（Android 10 实机，2026-12-22）
+
+- 设备：HUAWEI YAL-AL10，Android 10（API 29，EMUI 11，arm64-v8a，4 KB 页）。
+- 设备原有 `com.github.topcoder520` 1.0.0（versionCode 10000，targetSdk 33），由旧证书
+  `CN=jing`/SHA-256 `35caa3...ac82` 签名；其旧外部数据库 `NoteDatabase.db` 为 21,745,664 字节，
+  `PRAGMA user_version=0`，`note` 表 892 条（858 条笔记 + 34 个知识库）、115 个分类，
+  旧外部目录共 395 个文件、约 1.1 GB。
+- 为保留数据并验证升级，使用 Git 历史中的旧签名配置在临时目录生成构建配置，构建可调试 2.0.0 测试包
+  （versionCode 20000，targetSdk 36，旧证书签名），通过 `adb install -r` 覆盖 1.0.0 成功，未卸载旧应用或有损清除数据。
+  临时签名配置和 `debug-signing.properties` 已删除，旧密钥仍视为已泄露，测试包不可用于分发。
+- 升级结果：
+  - 内部数据库 `PRAGMA user_version=2`；
+  - `note` 892 条（858 条笔记 + 34 个知识库）、`note_category` 115 条、4 个知识库软删除、普通笔记软删除 0 条；
+  - 后台旧 HTML 内容转换最终完成：858 条普通笔记全部为 `ContentVersion=1`；
+  - 最终 `resource` 1024 条、`note_resource` 1177 条；`legacyOriginStorageCopiedV1` / `legacyWebSettingsMigratedV1` 写入成功；
+  - 首页正常显示升级后的笔记；一条含 40 个资源引用的旧笔记可打开并渲染。
+- 旧外部文件仍保留在
+  `/sdcard/Android/data/com.github.topcoder520/files/`；升级前的数据库与 1.1 GB 附件以该设备目录为准。
+  `test-results` 会被浏览器 E2E 测试清空，不再作为长期备份位置。
+- 设备当前安装的是旧签名、可调试的 2.0.0 测试版（含 OOM 修复），仅用于本地升级验证；正式发布前仍需新生产 key 和签名迁移方案。
+
+### 真机 OOM 崩溃修复（2026-12-22）
+
+- 现象：升级后打开应用约十几秒内进程退出。logcat 显示 native `readFileBase64` 的
+  `Base64.encodeToString` 发生 `OutOfMemoryError`；修复第一处后，66.8 MB 旧附件又触发 Cordova File API
+  回退路径的 `Base64.decode` OOM。
+- 根因：旧附件迁移通过 base64 跨 Cordova 桥；63.8 MiB 文件在 Android 10、约 256 MB 堆的设备上会产生约
+  178 MB 的编码字符串分配，原 64 MiB 限制仍不安全；native 读取失败后，JS 仍回退到同样高内存的
+  cordova-plugin-file 读取路径。
+- 修复：
+  - `NoteNativePlugin` 将 `readFileBase64`/`downloadFile` 的 base64 桥接上限从 64 MiB 降到 16 MiB，
+    并捕获 `OutOfMemoryError` 返回错误；
+  - `CordovaPlatform.readFileUri()` 对 `too large` 错误不再回退到 Cordova File API，直接交由迁移解析器标记为
+    缺失资源，避免第二次 OOM；
+  - 新增 `tests/platform/cordovaPlatform.test.js` 覆盖超大文件不回退的行为。
+- 验证：重新用旧签名构建并覆盖安装后，应用在真机连续运行超过 120 秒且后台迁移完成；logcat 出现
+  `Legacy content migration finished`，无新的 `FATAL EXCEPTION` / `OutOfMemoryError`；迁移结束后首页正常显示
+  20 条分页结果；迁移完成后再冷启动一次，应用仍保持运行且无崩溃。最终数据库统计见上一节。
+- 说明：本次修复只解决 OOM；大于 16 MiB 的旧附件当时仍为占位。后续已用原生流式直写补齐，见下一节。
+
+### 真机大文件旧附件与损坏资源恢复（2026-12-22）
+
+- 背景：OOM 修复后仍有 4 个大于 16 MiB 的旧附件是占位；进一步核对资源文件时发现 6 个已入库资源的磁盘文件
+  为 0 字节（2 张 JPG、3 份 78–89 MB PDF、1 个 66.9 MB EXE），属于之前迁移/崩溃遗留的损坏文件。
+- 实现：
+  - `NoteNativePlugin.importLegacyFile` 直接流式复制旧文件到应用私有 `files/resources`，边读边计算 SHA-256，
+    不再经过 Base64/Cordova 桥；单文件上限 1 GiB，临时文件放在资源目录外，目标文件长度不匹配时覆盖；
+  - 新增 `ResourceService.registerPreparedFile` 登记已写入的资源；`CordovaPlatform.importLegacyFile` 和
+    `legacyContentResolvers` 在本地旧文件读取失败时回退到原生直写；
+  - 新增 `legacyPlaceholderRepair` 后台修复器与调度器，扫描仍有本地 `data-source-url` 的已转换笔记，
+    直写资源、更新 `data-resource-id`/附件 MIME/`note_resource`；
+  - 新增资源/笔记查询、占位修复、解析器回退与资源登记测试。
+- 真机结果（Android 10 YAL-AL10）：
+  - 后台占位修复恢复了 4 个旧附件（66.9 MB EXE、27.8/33.6/108.5 MB PDF），笔记 303/490 已更新；
+    资源行 1026→1030、引用 1178→1182；
+  - 随后用 SHA-256 核对 6 个 0 字节资源的旧外部源文件，全部一致，并以原生直写覆盖修复
+    （2 张 JPG、81.2/89.3/78.7 MB PDF、66.9 MB EXE）；
+  - 最终完整性审计：1030 条资源行对应 1030 个文件，缺失 0、多余 0、大小不匹配 0、0 字节资源行 0；
+    阅读器中笔记 345 的 2 张图片全部加载，笔记 490 的 17 个附件均带资源 ID；应用保持运行；
+  - 旧外部目录中仍有 7 个本地占位源文件已不存在（6 个 APK、`local/png.jpg`，共 10 个元素），
+    无法从当前数据恢复；当时另有 115 个远程图片占位，后续由设置页重试补齐，见下节。
+- 测试：单元/集成测试 87 个通过；浏览器 E2E 15 个通过；JS lint 0。
+
+### 真机旧网页图片重试（2026-12-22）
+
+- 背景：旧笔记中仍有 115 个远程图片占位（44 个唯一 URL、分布在 51 条笔记），其中大量 URL 为 HTTP；
+  应用原下载桥接只允许 HTTPS，部分 HTTPS 图片在之前迁移时也因网络失败。
+- 实现：
+  - 设置页新增“重试旧网页图片”（仅 Cordova 显示），点击后确认联网并显示加载反馈；
+  - 远程重试使用原生 HTTPS 下载桥接；`http://` 旧 URL 会自动尝试同地址的 `https://` 版本，不进行明文请求；
+  - 下载得到的图片按资源导入并回写 `data-resource-id`/`note_resource`，保留原 `data-source-url`；
+  - 旧内容解析器对后续迁移中的 HTTP 图片也改为先尝试 HTTPS；新增远程图片重试、HTTP 升级与查询测试。
+- 真机结果（Android 10）：
+  - 远程 `img` 占位元素 115→5，唯一 URL 44→3；成功补全 110 个元素，资源行 1030→1068，引用 1182→1260；
+  - 剩余 3 个 URL：`mp.weixin.qq.com/undefined`（404）、`leavescn.com` 图片（HTTPS 重定向后被
+    HTTPS-only 策略拒绝）、`runjian.com` 图片（403）；再次点击重试时只会重试这些仍失败的 URL；
+  - 最终资源完整性审计：1068 条资源行对应 1068 个文件，缺失/多余/大小不匹配/0 字节均为 0；
+  - 本地 7 个缺失源文件对应的 10 个占位仍保留，无法联网恢复。
+- 测试：单元/集成测试 87 个通过；浏览器 E2E 15 个通过；JS lint 0。
+
+### 16 KB 页大小运行时验证（2026-12-22）
+
+- 环境：新建 AVD `Medium_Phone_16k`，系统镜像
+  `system-images;android-37.0;google_apis_ps16k;x86_64`（Android 17/API 37，x86_64，
+  `sdk_gphone16k_x86_64-userdebug`）；`getconf PAGE_SIZE` 返回 `16384`。
+- 静态校验：`npm run verify:apk` 对当前 Debug APK 的 4 个 ABI `libsqlc-ndk-native-driver.so` 确认
+  PT_LOAD 16 KB 对齐，`zipalign -P 16` 通过。
+- 运行时验证：
+  - Debug APK 安装、启动正常；logcat 记录 `lib/x86_64/libsqlc-ndk-native-driver.so ... ok`，
+    SQLite 以 `built-in android.database.sqlite package` 打开 `NoteDatabase.db`；
+  - 首页加载；新建并保存一条笔记，强制停止后重新启动，笔记仍在列表中，确认 SQLite 读写与持久化正常；
+  - 应用进程无 `FATAL EXCEPTION`、`UnsatisfiedLinkError` 或 `OutOfMemoryError`。
+- 范围：本次是 API 37 x86_64 16 KB 页模拟器运行时验证；arm64 16 KB 页真机运行时仍未覆盖（所有 ABI 的
+  `.so` 静态对齐已通过）。模拟器使用无窗口 + SwiftShader 软件渲染，首次启动较慢，系统 UI 出现过一次
+  ANR 提示，等待后恢复，与本应用无关。
+
+### 真机“立即备份”/恢复问题定位（2026-12-22）
+
+- 当前真机数据：约 892 条笔记/知识库记录、1068 个资源文件，资源目录约 1.2 GB（图片 498 MB、文件 710 MB）。
+- 点击“立即备份”后，界面持续显示“正在生成备份…”，约 6 分钟仍未生成 ZIP 文件；WebView renderer
+  RSS 最高约 3.7 GB，未出现新的 FATAL/OutOfMemory 日志。为避免影响设备正常运行，已强制停止应用；
+  备份只读，重启后应用首页正常。
+- 当前实现 `createBackupArchive()` 将所有资源读入 JS 内存并一次性 `zipSync` 生成完整 ZIP，恢复也在 JS 内存中
+  解压；该数据规模下不可行。恢复流程在替换数据前还会先运行同路径的自动回滚备份，因此当前数据下恢复也会被
+  同一问题阻塞；本轮未执行恢复，以免替换现有数据。
+- 结论（定位时）：小数据下备份/恢复已有通过记录，但当前大数据下应用内“立即备份”和“从文件恢复”不可用；
+  随后当天改为原生流式 ZIP，见下节。
+
+### 真机原生流式备份/恢复验证（2026-12-22）
+
+- 实现：
+  - 新增 `createBackupPlan()`：只读取数据库表和资源路径清单生成 manifest/database，不把资源字节装入 JS 内存；
+  - 原生插件新增 `buildBackupArchive`、`extractBackupMetadata`、`extractBackupResources`，按 ZIP 条目流式读写，
+    资源提取逐个校验大小和 SHA-256；
+  - `CordovaBackupFiles` 通过缓存元数据文件调用原生 ZIP 构建/解析；手动备份继续通过系统 SAF 选择目标，
+    自动备份直接写入私有备份目录；Web 端保留原有内存实现作为 fallback；
+  - 恢复到新数据前仍先生成当前数据的自动回滚快照，生成失败则中止恢复。
+- 真机验证（Android 10，数据约 1.2 GB）：
+  - 立即备份生成 1.265 GB、1070 个条目的 ZIP（1068 个资源），保存成功；本地检查 ZIP 全部条目 CRC 通过，
+    manifest 与 database 内容正确；备份完成时 WebView renderer 内存约 0.46 GB；
+  - 从文件恢复：备份后临时新建一条标记笔记（note 表 893 条）。通过系统文件选择器选中该 ZIP 后，
+    恢复前自动生成 1.265 GB 回滚快照（含标记，893 条）；恢复后 note 表 892 条，5 张表与备份 `database.json`
+    逐行一致，标记笔记消失。1068 个资源文件与数据库路径/大小全部匹配（缺失 0、多余 0、大小不匹配 0）；
+  - 自动备份恢复：恢复刚生成的当前自动备份，同样走流式复制/恢复流程，最终数据与备份一致；
+  - 验证期间产生的标记/回滚测试快照已从设备清理；设备保留当前自动备份和手动备份 ZIP。
+- 测试：单元/集成测试 87 个通过（新增 3 个流式计划/恢复测试）；浏览器 E2E 15 个通过；JS lint 0；16 KB 静态校验通过。
+- 仍待做：大备份的进度/取消 UI、进一步性能基准，以及 7 份自动备份在 1.2 GB 数据下约 8.8 GB 的存储策略。
+
+## 尚未完成（后续轮次继续）
+
+- **Phase 2 剩余**：知识库描述；远程旧网页图片重试 UI 与本地旧文件后台修复已落地（剩余 3 个远程 URL 失败、7 个本地源文件缺失）。settings/backup 平台驱动已落地；页面从过渡 Vuex 门面迁到新服务/composable；`openFingerprint` 已迁入数据库，其他 localStorage UI 状态仍待整理。旧 DB 复制、笔记正文/资源内容迁移已完成；资源 GC 调度已完成。
+- **Phase 3 剩余**：新阅读器附件下载/分享、安全源切换后的旧内容兼容验证、应用锁真机验证（设备凭据启动解锁、虚拟指纹启动解锁和后台 30 秒重入已在 API 37 模拟器验证）。旧 HTML 批转换与按需转换已落地；资源 GC 调度已完成。Worker 粘贴清洗尚未实施；当前 512 KB 文本粘贴基准约 336 ms，先保留默认路径，后续按真机数据决定是否后置到 Worker。
+- **Phase 4 剩余**：大备份的进度/取消 UI、进一步性能基准，以及 7 份自动备份在 1.2 GB 数据下约 8.8 GB 的存储策略；原生流式 ZIP 备份/恢复、旧版 ZIP/文件夹导入、恢复前回滚快照、跨 schema 备份兼容、备份压缩策略、恢复后资源清理、资源 GC 调度、SAF 目标目录、自动检查和设置页 UI 已完成。
+- **Phase 5 剩余**：长图/PDF 已实现；超长内容的渲染性能优化、Android 7–9 SAF 回退的真机验证待补；进度提示已补齐。
+- **Phase 6**：首页/搜索/分类/日历/设置页面重构，返回键、知识点树，修复 P0/P1/P2 残留项。新建/编辑笔记的分类选择器、软删除数据语义、已完成/回收站视图、搜索分页验证、TabBar 路由 meta 和 P2 收尾已补齐。
+- **Phase 7**：签名脚本已改为环境变量并移除仓库内密钥，CI 与 lint 基线已建立，临时密钥的 Release APK/AAB 构建与校验已通过，Android 10 真机 1.0.0→2.0.0 升级已完成；仍需轮换真实 key/清理 Git 历史、Android 7–9/11–16 设备矩阵和其余安装升级回归；架构问题清单状态已同步，历史章节保留升级前背景。
+
+## 当前已知风险/注意点
+
+- 主要笔记编辑/阅读页面已接入新数据层，旧笔记编辑页已移除；首页、分类、日历、设置、搜索等仍使用过渡 Vuex 门面。当前仍不可发布。
+- `npm run lint` 已清零；CI 会在 push/PR 上运行 lint、单元/集成测试、E2E 和 Web 构建，并在独立 Android job 构建 Debug APK、执行 16 KB 静态校验和 Android lint error 检查（远端首次运行结果待确认）。
+- 浏览器开发 adapter 已接入，仅用于开发/测试；生产运行仍必须通过 Cordova SQLite 插件。
+- `src/store/actions.js`、旧页面和旧 Vuex 状态仍是过渡代码，后续改页面时逐个替换。
+- Cordova 插件已精简为 `cordova-sqlite-storage`、`cordova-plugin-camera`、`cordova-plugin-file` 和本地 `cordova-plugin-note-native`；Cordova 15/Android 构建已完成本地模拟器验证，并在 API 37 16 KB 页模拟器上完成运行时验证。
+- v2 已提供应用内备份/恢复，并兼容转换 v1 表结构的备份；旧 `Android/data/.../files` 目录仍仅作为 v1 导入源，不再作为主数据目录；旧版 ZIP/文件夹导入、恢复前回滚快照和恢复后的孤儿资源清理已完成。
+- 旧 release keystore 与明文密码仍在 Git 历史中。当前工作树已移除并从后续版本控制中忽略，但必须轮换签名密钥、清理历史后才能正式发布。
+- 真机旧数据中仍有 7 个本地附件源文件已不存在（6 个 APK 与 `local/png.jpg`，对应 10 个占位），无法从当前数据恢复；远程图片已补全 110 个元素，剩余 5 个元素（3 个 URL）因 404/403 或 HTTPS 重定向失败。
+- 当前 1.2 GB 资源规模下已通过原生流式备份/恢复（ZIP 约 1.265 GB、1070 个条目）；尚无大备份进度/取消 UI。自动备份保留 7 份，按当前数据量约 8.8 GB，需关注设备存储占用。

@@ -13,7 +13,7 @@
                     style="padding: 0px 3px;height: 24px;position: absolute;right: 24px;" type="primary">添加</van-button>
             </p>
             <div class="listdata">
-                <van-swipe-cell v-for="(item, index) in list" :key="index">
+                <van-swipe-cell v-for="(item, index) in list" :key="item.Id">
                     <van-row class="vrow">
                         <p style="text-align:center;">{{ item.name }}</p>
                     </van-row>
@@ -33,36 +33,18 @@
     </van-dialog>
 </template>
 <script>
-import { Toast } from '@vant/compat';
-import { onUnmounted, ref, onMounted, onActivated, } from 'vue';
+import { Toast } from '@/util/toast';
+import { ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { useStore } from 'vuex';
 import { getNowDateString } from '@/util/date';
 import { showConfirmDialog, showNotify } from 'vant';
 
-import RichText from '../common/RichTextView.vue';
-
 export default {
     name: 'AddCategoryView',
-    components: {
-        RichText,
-    },
     setup() {
         const store = useStore()
         const route = useRoute();
-
-        //keep-alive 缓存的组件激活时调用
-        onMounted(() => {
-            store.commit('SelectTabBar', 1);
-            console.log('加载');
-        });
-        onUnmounted(() => {
-            store.commit('SelectTabBar', -1);
-            console.log('卸载');
-        });
-        onActivated(() => {
-            console.log('addNote onActivated');
-        });
 
         //
         const cutTitle = (content) => {
@@ -84,11 +66,11 @@ export default {
                     Toast.fail('请输入内容');
                     return;
                 } else {
-                    title.value = cutTitle(temTitle.value);
+                    title.value = cutTitle(content.value);
                 }
             }
             if (Id.value > 0) {
-                store.dispatch('updateNote', {
+                store.dispatch('updateKnowledgeBase', {
                     Id: Id.value,
                     Title: title.value,
                     Category: '',

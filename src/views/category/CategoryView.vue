@@ -7,7 +7,7 @@
   <div class="list-box-cy">
     <van-pull-refresh class="van-pull-refresh-cy" v-model="Refresh" @refresh="onRefresh">
       <van-list v-model:loading="loading" :finished="finished" finished-text="没有更多了" @load="onLoad">
-        <van-swipe-cell v-for="(item, index) in list" :key="index" :before-close="beforeClose">
+                <van-swipe-cell v-for="item in list" :key="item.Id" :before-close="beforeClose">
           <template #left>
             <van-button square type="primary" style="height: 100% !important" :text="item.Sort > 1 ? '取消常用' : '常用'"
               @click="nextTop(item.Id)" />
@@ -23,8 +23,6 @@
           <template #right v-if="showSwitchBtn">
             <van-button square style="height: 100% !important" text="编辑" @click="AddCategory(item.Id)" type="success"
               class="delete-button" />
-            <!-- <van-button square style="height: 100% !important" text="删除" @click="preDelItem(item.Id,item.totalNotes)" type="danger"
-              class="delete-button" /> -->
           </template>
         </van-swipe-cell>
       </van-list>
@@ -33,8 +31,7 @@
 </template>
 <script>
 import { onActivated, ref, watch } from 'vue';
-import { showConfirmDialog, showNotify } from 'vant';
-import { Toast } from '@vant/compat';
+import { Toast } from '@/util/toast';
 import { useRouter } from 'vue-router';
 import { useStore } from 'vuex';
 import { useWindowSize } from '@vant/use';
@@ -56,7 +53,7 @@ export default {
   emits: {
     'openNotedetail': null,
   },
-  setup(props, context) {
+  setup(props) {
 
     const router = useRouter();
     const store = useStore();
@@ -84,36 +81,6 @@ export default {
       getNoteListByPage(initPageIndex, 20);
     };
 
-    let willDelItemId = 0;
-    //删除
-    const preDelItem = (Id,totalNotes) => {
-      willDelItemId = Id;
-      console.log(willDelItemId);
-      showConfirmDialog({
-        title: '是否删除该知识库？',
-      }).then(() => {
-        if(totalNotes>0){
-          Toast.fail('知识库有数据不能删除!');
-          return;
-        }
-        store.dispatch('delNote', { Id: willDelItemId, real: 0 }).then((resolve, reject) => {
-          if (resolve.rowsAffected > 0) {
-            for (let index = 0; index < list.value.length; index++) {
-              const item = list.value[index];
-              if (item.Id == willDelItemId) {
-                list.value.splice(index, 1);
-                break;
-              }
-            }
-            showNotify({ type: 'success', message: '删除成功', position: 'bottom' });
-          } else {
-            Toast.fail('删除失败：' + reject);
-          }
-        });
-      }).catch(() => {
-        // on cancel
-      });
-    };
     //置顶
     let willTopItemId = 0;
     const nextTop = (Id) => {
@@ -185,8 +152,6 @@ export default {
     };
 
     onActivated(() => {
-
-      store.commit('SelectTabBar', -1);
 
       const RefreshListState = store.state.RefreshListState;
       console.log('store.state.RefreshListState:' + RefreshListState, typeof RefreshListState);
@@ -264,7 +229,6 @@ export default {
       finished,
       onNoteDetail,
       AddCategory,
-      preDelItem,
       beforeClose,
       vheight,
       nextTop,

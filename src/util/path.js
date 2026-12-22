@@ -43,12 +43,20 @@ export function getPathInfo(path) {
 }
 
 export function getMIMEType(ext){
-    switch(ext){
+    switch(String(ext || '').toLowerCase()){
         case '.jpg':
         case '.jpeg':
-        case '.png':
-        case '.gif':
             return 'image/jpeg';
+        case '.png':
+            return 'image/png';
+        case '.gif':
+            return 'image/gif';
+        case '.webp':
+            return 'image/webp';
+        case '.bmp':
+            return 'image/bmp';
+        case '.svg':
+            return 'image/svg+xml';
         case '.doc':
             return 'application/msword';
         case '.docx':
@@ -85,25 +93,15 @@ export function getMIMEType(ext){
             return 'application/json';
         case '.xml':
             return 'text/xml';
-        case '.png':
-            return 'image/png';
-        case '.jpg':
-            return 'image/jpeg';
-        case '.jpeg':
-            return 'image/jpeg';
-        case '.gif':
-            return 'image/gif';
-        case '.svg':
-            return 'image/svg+xml';
+        case '.epub':
         case '.equb':
-            return 'application/application/epub+zip';
+            return 'application/epub+zip';
         case '.apk':
             return 'application/vnd.android.package-archive';
         default:
             return 'application/octet-stream';
     }
 }
-
 
 
 

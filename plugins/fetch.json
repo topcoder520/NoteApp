@@ -1,16 +1,8 @@
 {
-  "cordova-plugin-android-fingerprint-auth": {
+  "cordova-sqlite-storage": {
     "source": {
       "type": "registry",
-      "id": "cordova-plugin-android-fingerprint-auth@^1.5.0"
-    },
-    "is_top_level": true,
-    "variables": {}
-  },
-  "cordova-sqlite-evcore-extbuild-free": {
-    "source": {
-      "type": "registry",
-      "id": "cordova-sqlite-evcore-extbuild-free@^0.18.0"
+      "id": "cordova-sqlite-storage@7.0.0"
     },
     "is_top_level": true,
     "variables": {}
@@ -18,63 +10,27 @@
   "cordova-plugin-camera": {
     "source": {
       "type": "registry",
-      "id": "cordova-plugin-camera@^6.0.0"
+      "id": "cordova-plugin-camera@8.0.0"
     },
     "is_top_level": true,
-    "variables": {}
-  },
-  "cordova-plugin-android-permissions": {
-    "source": {
-      "type": "registry",
-      "id": "cordova-plugin-android-permissions@^1.1.5"
-    },
-    "is_top_level": true,
-    "variables": {}
-  },
-  "cordova-plugin-filepath": {
-    "source": {
-      "type": "registry",
-      "id": "cordova-plugin-filepath@^1.6.0"
-    },
-    "is_top_level": true,
-    "variables": {}
-  },
-  "cordova-plugin-file-opener2": {
-    "source": {
-      "type": "registry",
-      "id": "cordova-plugin-file-opener2@^4.0.0"
-    },
-    "is_top_level": true,
-    "variables": {}
+    "variables": {
+      "ANDROIDX_CORE_VERSION": "1.6.+"
+    }
   },
   "cordova-plugin-file": {
     "source": {
       "type": "registry",
-      "id": "cordova-plugin-file@^7.0.0"
+      "id": "cordova-plugin-file@8.1.3"
     },
     "is_top_level": true,
-    "variables": {}
+    "variables": {
+      "ANDROIDX_CORE_VERSION": "1.6.+"
+    }
   },
-  "cordova-clipboard": {
-    "source": {
-      "type": "registry",
-      "id": "cordova-clipboard@^1.3.0"
-    },
-    "is_top_level": true,
-    "variables": {}
-  },
-  "cordova-plugin-filechooser": {
-    "source": {
-      "type": "registry",
-      "id": "cordova-plugin-filechooser@^1.2.0"
-    },
-    "is_top_level": true,
-    "variables": {}
-  },
-  "cordova-plugin-downresource": {
+  "cordova-plugin-note-native": {
     "source": {
       "type": "local",
-      "path": "node_modules\\cordova-plugin-downresource"
+      "path": "node_modules\\cordova-plugin-note-native"
     },
     "is_top_level": true,
     "variables": {}

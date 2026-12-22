@@ -1,13 +1,15 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHashHistory } from 'vue-router'
 import NotesView from '../views/notes/NotesView.vue'
-import AddNoteView from '../views/notes/AddNoteView.vue'
-import ViewNoteView from '../views/notes/ViewNoteView.vue'
 import CalendarView from '../views/calendar/CalendarView.vue'
 import SettingView from '../views/setting/SettingView.vue'
 import SearchView from '../views/search/SearchView.vue'
 import CategoryView from '../views/category/CategoryView.vue'
 import AddCategoryView from '../views/category/AddCategoryView.vue'
-import CategoryDetailView from '../views/category/CategoryDetailView.vue'
+
+const AddNoteView = () => import('../views/notes/AddNoteView.vue')
+const ViewNoteView = () => import('../views/notes/ViewNoteView.vue')
+const NoteArchiveView = () => import('../views/notes/NoteArchiveView.vue')
+const CategoryDetailView = () => import('../views/category/CategoryDetailView.vue')
 
 const routes = [
   {
@@ -18,6 +20,7 @@ const routes = [
   {
     path: '/AddNote',
     name: 'AddNoteView',
+    meta: { hideTabBar: true },
     components: {
       NewNote:AddNoteView
     }
@@ -25,6 +28,7 @@ const routes = [
   {
     path: '/ViewNote',
     name: 'ViewNoteView',
+    meta: { hideTabBar: true },
     components: {
       NewNote:ViewNoteView
     }
@@ -37,6 +41,7 @@ const routes = [
   {
     path: '/AddCategory',
     name: 'AddCategory',
+    meta: { hideTabBar: true },
     components: {
       NewNote:AddCategoryView
     }
@@ -44,9 +49,18 @@ const routes = [
   {
     path: '/CategoryDetail',
     name: 'CategoryDetailView',
+    meta: { hideTabBar: true },
     components:{
       NewNote:CategoryDetailView
     } 
+  },
+  {
+    path: '/Archive',
+    name: 'NoteArchiveView',
+    meta: { hideTabBar: true },
+    components: {
+      NewNote: NoteArchiveView
+    }
   },
   {
     path: '/Calendar',
@@ -56,6 +70,7 @@ const routes = [
   {
     path: '/Search',
     name: 'SearchView',
+    meta: { hideTabBar: true },
     components: {
       NewNote:SearchView
     }
@@ -68,7 +83,9 @@ const routes = [
 ]
 
 const router = createRouter({
-  history: createWebHistory(process.env.BASE_URL),
+    // Hash routing keeps a WebView refresh on secure origin (https://localhost)
+    // working: Android's asset loader only serves real files, not SPA paths.
+    history: createWebHashHistory(import.meta.env.BASE_URL === './' ? '/' : import.meta.env.BASE_URL),
   routes
 })
 

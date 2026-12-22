@@ -1,61 +1,81 @@
-import { createApp } from 'vue'
-import App from './App.vue'
-import router from './router'
-import store from './store'
+import { createApp } from 'vue';
+import App from './App.vue';
+import router from './router';
+import store from './store';
 import {
-    Tabbar,
-    TabbarItem,
-    Col, Row, PullRefresh, List, Cell, CellGroup, NavBar, Field, 
-    Icon, Popover, Calendar,SwipeCell,Button,Notify,Dialog,
-    Popup,Switch,Search,DropdownMenu, DropdownItem,BackTop,Toast,
-    ImagePreview,ActionSheet,Cascader,TextEllipsis,
+  Tabbar,
+  TabbarItem,
+  Col,
+  Row,
+  PullRefresh,
+  List,
+  Cell,
+  CellGroup,
+  NavBar,
+  Icon,
+  Calendar,
+  SwipeCell,
+  Button,
+  Dialog,
+  Popup,
+  Switch,
+  Search,
+  DropdownMenu,
+  DropdownItem,
+  ActionSheet,
 } from 'vant';
 import 'vant/lib/index.css';
+import './styles/note-content.less';
+import { bootstrapApp } from '@/app/bootstrap.js';
 
-import {Tree} from 'ant-design-vue';
-import 'ant-design-vue/dist/reset.css';
+function registerComponents(app) {
+  for (const component of [
+    Tabbar,
+    TabbarItem,
+    Col,
+    Row,
+    PullRefresh,
+    List,
+    CellGroup,
+    Cell,
+    NavBar,
+    Icon,
+    Calendar,
+    SwipeCell,
+    Button,
+    Popup,
+    Switch,
+    Search,
+    DropdownMenu,
+    DropdownItem,
+    Dialog,
+    ActionSheet,
+  ]) {
+    app.use(component);
+  }
+}
 
-/*app中加入console插件调试 ------start------*/
-// import VConsole from "vconsole";
-// import { initPlugin } from 'vue-vconsole-devtools'
-// initPlugin(new VConsole());// 需要在创建Vue根实例前调用
-/*app中加入console插件调试 ------end------*/
-const app = createApp(App);
-app.use(store);
-app.use(router);
-//vant组件
-app.use(Tabbar);
-app.use(TabbarItem);
-app.use(Col);
-app.use(Row);
-app.use(PullRefresh);
-app.use(List);
-app.use(CellGroup);
-app.use(Cell);
-app.use(NavBar);
-app.use(Field);
-app.use(CellGroup);
-app.use(Icon);
-app.use(Popover);
-app.use(Calendar);
-app.use(SwipeCell);
-app.use(Button);
-app.use(Notify);
-app.use(Popup);
-app.use(Switch);
-app.use(Search);
-app.use(DropdownMenu);
-app.use(DropdownItem);
-app.use(Dialog);
-app.use(BackTop);
-app.use(Toast);
-app.use(ImagePreview);
-app.use(ActionSheet);
-app.use(Cascader);
-app.use(TextEllipsis);
+function renderBootError(error) {
+  const container = document.getElementById('app');
+  if (!container) return;
+  const panel = document.createElement('div');
+  panel.className = 'boot-error';
+  panel.textContent = `NoteApp 启动失败\n\n${error?.message || String(error)}\n\n请保留数据并联系开发者排查，应用没有删除任何笔记。`;
+  container.replaceChildren(panel);
+}
 
-//ant
-app.use(Tree);
+async function start() {
+  try {
+    await bootstrapApp();
+    const app = createApp(App);
+    registerComponents(app);
+    app.use(store);
+    app.use(router);
+    app.mount('#app');
+  } catch (error) {
+    console.error('NoteApp bootstrap failed', error);
+    renderBootError(error);
+  }
+}
 
-app.mount('#app');
-
+start();

@@ -14,16 +14,24 @@
         <div class="leftMenu" @click="openMenu">
             <van-icon name="arrow-left" />
         </div>
-        <div class="note-content" ref="noteContent">
-            <rich-text @getValue="getValue" @invokeMethod="goDetail" :value="tmepContent" :editable="false"></rich-text>
+        <div class="note-content" :class="{ 'note-content-scroll': contentVersion > 0 }" ref="noteContent">
+            <div v-if="contentVersion === null" class="note-loading">加载中…</div>
+            <div v-else-if="contentVersion === 0" class="note-loading">
+                {{ conversionFailed ? '旧笔记转换失败，请返回重试' : '正在转换旧笔记…' }}
+            </div>
+            <NoteReader v-else id="richTextID" :content="content" @change="onReaderContentChange"
+                @open-note="goDetailFromReader" @open-external="openExternalLink" @open-image="openReaderImage"
+                @open-attachment="openReaderAttachment" />
         </div>
     </div>
     <van-action-sheet v-model:show="showSheet" @select="selectSheet" :actions="actionsSheet" cancel-text="取消"
-        close-on-click-action @cancel="onCancel" @closed="onClosed" />
-    <van-popup v-model:show="showRightMenu" @closed="onRightMenuClosed" position="right" :style="{ width: '80%', height: '100%' }">
+        close-on-click-action @cancel="onCancel" />
+    <van-action-sheet v-model:show="showScreenshotSheet" @select="onSelectScreenshot"
+        :actions="screenshotActions" cancel-text="取消" close-on-click-action />
+    <van-popup v-model:show="showRightMenu" position="right" :style="{ width: '80%', height: '100%' }">
         <p class="menutitle">{{ categoryName }}</p>
         <div class="menubox" ref="menuRef">
-            <van-swipe-cell v-for="(item, index) in listMenu" :key="index">
+            <van-swipe-cell v-for="(item, index) in listMenu" :key="item.Id">
                 <van-row @click="openOtherNoteDetail(item.Id)" :class="['vrow', item.select == 1 ? 'cur' : '']">
                     <p style="text-align:left;font-size: 14px;">{{ item.name }}</p>
                 </van-row>
@@ -37,83 +45,49 @@
         </div>
         <van-button type="default" @click="addNote" style="width: 80%;margin: 20px auto 0px;" block>添加笔记</van-button>
     </van-popup>
+    <div v-if="screenshotProgress.visible" class="screenshot-progress" role="status" aria-live="polite">
+        <div class="screenshot-progress-card">
+            <div class="screenshot-progress-title">{{ screenshotProgress.message }}</div>
+            <div class="screenshot-progress-track" role="progressbar"
+                :aria-valuenow="screenshotProgress.percent" aria-valuemin="0" aria-valuemax="100">
+                <div class="screenshot-progress-bar" :style="{ width: `${screenshotProgress.percent}%` }"></div>
+            </div>
+            <div class="screenshot-progress-percent">{{ screenshotProgress.percent }}%</div>
+        </div>
+    </div>
 </template>
 <script>
-import { useRect, useWindowSize } from '@vant/use';
-import { Toast } from '@vant/compat';
-import { onUnmounted, ref, onMounted, onActivated, reactive, onUpdated } from 'vue';
+import { useWindowSize } from '@vant/use';
+import { Toast } from '@/util/toast';
+import { ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useStore } from 'vuex';
 import { getNowDateString } from '@/util/date';
-import { showConfirmDialog, closeToast, showLoadingToast } from 'vant';
+import { showConfirmDialog, closeToast, showLoadingToast, showImagePreview } from 'vant';
+import { getAppContext, getServices } from '@/app/context.js';
+import { describeLongScreenshotProgress } from '@/app/longScreenshotProgress.js';
 
 import { copyText } from '@/plugin/clipboard';
 
-import RichText from '../common/RichTextView.vue';
+import NoteReader from '@/components/NoteReader.vue';
 
-import { saveImage, cutImage } from '@/plugin/file'
+import { fileOpener } from '@/plugin/file'
 
 export default {
     name: 'ViewNoteView',
     components: {
-        RichText,
+        NoteReader,
     },
     setup() {
         const store = useStore();
         const route = useRoute();
         const router = useRouter();
 
-        //keep-alive 缓存的组件激活时调用
-        onMounted(() => {
-            store.commit('SelectTabBar', 1);
-            console.log('加载');
-        });
-        onUnmounted(() => {
-            store.commit('SelectTabBar', -1);
-            console.log('卸载');
-        });
-        onActivated(() => {
-            console.log('addNote onActivated');
-        });
-        const queryData = ref(true);
-        onUpdated(()=>{
-            console.log('addNote onUpdated',Id.value,"route.query.Id",route.query.Id);
-            var noteId = route.query.Id;
-            console.log('addNote onUpdated after',noteId);
-            if (noteId && queryData.value) {
-                queryData.value = true;
-                document.querySelector('.richText').scrollTop = 0;
-                getNoteById(noteId);
-            }
-        });
-
-        //
-        const cutTitle = (content) => {
-            content = content ?? '';
-            if (content.length > 0) {
-                if (content.length > 50) {
-                    content = content.substring(0, 50);
-                }
-            }
-            return content;
-        };
-
         const onClickLeft = () => {
             history.back();
         };
         const onClickRight = () => {
-            queryData.value = false;
             showSheet.value = true;
-        };
-
-        const showPopover = ref(false);
-        const actions = [
-            { text: '生活', icon: 'add-o' },
-            { text: '工作', icon: 'music-o' },
-            { text: '旅游', icon: 'more-o' },
-        ];
-        const onSelect = (action) => {
-            categoryName.value = action.text;
         };
 
         const { height } = useWindowSize();
@@ -126,30 +100,54 @@ export default {
         const title = ref('');
         const categoryName = ref('未分类');
         const content = ref('');
+        const contentVersion = ref(null);
+        const conversionFailed = ref(false);
         const createTime = ref(getNowDateString());
         const PageTitle = ref('详情');
         const ParentId = ref(0);
         const note_category_Id = ref(0);
 
-        const tmepContent = reactive({ val: '', type: '0' });//进入页面赋值的时候使用一次
-
         const State = ref(0);
+
+        const applyNoteData = (data) => {
+            title.value = data.Title;
+            PageTitle.value = data.Title;
+            categoryName.value = data.Category;
+            content.value = data.Content;
+            contentVersion.value = Number(data.ContentVersion ?? 0);
+            conversionFailed.value = false;
+            createTime.value = data.CreateTime;
+            ParentId.value = data.ParentId;
+            note_category_Id.value = data.note_category_Id;
+            State.value = data.State;
+            showRightMenu.value = false;
+        };
 
         const getNoteById = (cId) => {
             showLoadingToast('加载中...');
-            store.dispatch('getNoteById', cId).then((resolve) => {
-                const data = resolve;
-                title.value = data.Title;
-                PageTitle.value = data.Title;
-                categoryName.value = data.Category;
-                content.value = data.Content;
-                tmepContent.val = data.Content;
-                createTime.value = data.CreateTime;
-                ParentId.value = data.ParentId;
-                note_category_Id.value = data.note_category_Id;
-                State.value = data.State;
+            contentVersion.value = null;
+            conversionFailed.value = false;
+            store.dispatch('getNoteById', cId).then(async (resolve) => {
+                let data = resolve;
+                if (Number(data.SType ?? 0) === 0 && Number(data.ContentVersion ?? 0) === 0) {
+                    showLoadingToast('正在转换旧笔记...');
+                    try {
+                        const { migrateLegacyNoteOnDemand } = await import('@/app/legacyContentMigration.js');
+                        await migrateLegacyNoteOnDemand(cId);
+                        data = await store.dispatch('getNoteById', cId);
+                        if (Number(data.ContentVersion ?? 0) === 0) {
+                            throw new Error('旧笔记转换未完成');
+                        }
+                    } catch (error) {
+                        conversionFailed.value = true;
+                        contentVersion.value = 0;
+                        closeToast();
+                        Toast.fail(`旧笔记转换失败：${error?.message || error}`);
+                        return;
+                    }
+                }
+                applyNoteData(data);
                 closeToast();
-                showRightMenu.value = false;
             }).catch((reject) => {
                 console.log('查询笔记失败：' + reject);
                 Toast.fail('查询笔记失败：' + reject);
@@ -159,32 +157,13 @@ export default {
         if (Id.value) {
             getNoteById(Id.value);
         }
+        watch(() => [route.query.Id, route.query.date], ([noteId]) => {
+            if (!noteId) return;
+            Id.value = noteId;
+            resetNoteScroll();
+            getNoteById(noteId);
+        });
 
-
-        //获取富文本值
-        const temTitle = ref('');
-        const getValue = (valObj) => {
-            console.log(valObj.text, valObj.html);
-            content.value = valObj.html;
-            temTitle.value = valObj.text;
-            //查看页面点击checkbox 保存结果
-            if (valObj.changeInputCheck) {
-                store.dispatch('updateNote', {
-                    Id: Id.value,
-                    Title: title.value,
-                    Category: categoryName.value,
-                    Content: content.value,
-                    ParentId: ParentId.value,
-                    note_category_Id: note_category_Id.value,
-                }).then((resolve) => {
-                    if (resolve.rowsAffected > 0) {
-                        //Toast('保存成功');
-                    }
-                }).catch((reject) => {
-                    Toast.fail('保存失败：' + reject);
-                });
-            }
-        }
 
         const goDetail = (obj)=>{
             if(obj.typ == 'appUrl'){
@@ -197,9 +176,62 @@ export default {
                         date: new Date().getTime()
                     },
                 });
-                Id.value = noteId;
-                document.querySelector('.richText').scrollTop = 0;
-                getNoteById(noteId);
+            }
+        };
+
+        const onReaderContentChange = async (html) => {
+            content.value = html;
+            try {
+                const services = getServices();
+                await services.notes.updateContent(Id.value, {
+                    content: html,
+                    contentVersion: 1,
+                });
+                await services.resources.syncNoteReferencesFromHtml(Id.value, html);
+                store.commit('setRefreshListState', true);
+            } catch (error) {
+                Toast.fail('保存失败：' + (error?.message || error));
+            }
+        };
+
+        const goDetailFromReader = (noteId) => {
+            goDetail({ typ: 'appUrl', param: { noteId } });
+        };
+
+        const openExternalLink = (href) => {
+            if (!/^(?:https?:|mailto:|tel:)/i.test(href)) return;
+            if (getAppContext().platform.kind === 'cordova') {
+                window.open(href, '_system');
+            } else {
+                window.open(href, '_blank', 'noopener,noreferrer');
+            }
+        };
+
+        const openReaderImage = ({ resourceId }) => {
+            const images = Array.from(
+                document.querySelectorAll('.note-reader img[data-resource-id][src]'),
+            );
+            const urls = images.map((image) => image.getAttribute('src'));
+            if (urls.length === 0) return;
+            const index = images.findIndex(
+                (image) => image.getAttribute('data-resource-id') === String(resourceId),
+            );
+            showImagePreview({ images: urls, startPosition: index < 0 ? 0 : index });
+        };
+
+        const openReaderAttachment = async ({ resourceId, mime }) => {
+            try {
+                const resource = await getServices().resources.getResource(resourceId);
+                if (!resource) throw new Error('附件不存在');
+                if (getAppContext().platform.kind === 'cordova') {
+                    const path = `${window.cordova.file.dataDirectory}resources/${resource.relPath}`;
+                    await fileOpener(path, resource.mime || mime || '');
+                } else {
+                    const url = await getServices().resources.createObjectUrl(resourceId);
+                    window.open(url, '_blank', 'noopener');
+                }
+            } catch (error) {
+                Toast.fail(`打开附件失败：${error?.message || error}`);
             }
         };
 
@@ -209,15 +241,27 @@ export default {
             { name: '编辑笔记', },
             { name: '复制笔记', },
             { name: '复制链接', },
-            { name: '笔记截图', },
+            { name: '导出长截图', },
             { name: '删除笔记', color: 'red', },
         ];
+        const showScreenshotSheet = ref(false);
+        const screenshotActions = [
+            { name: '保存为长图' },
+            { name: '导出 PDF' },
+        ];
+        const screenshotProgress = ref({ visible: false, message: '', percent: 0 });
+        const updateScreenshotProgress = (progress) => {
+            screenshotProgress.value = {
+                visible: true,
+                ...describeLongScreenshotProgress(progress),
+            };
+        };
         const onCancel = () =>{
         };
-        const onClosed = () =>{
-            queryData.value = true;
-        };
         const noteContent = ref(null);
+        const resetNoteScroll = () => {
+            if (noteContent.value) noteContent.value.scrollTop = 0;
+        };
         const selectSheet = (action, index) => {
             console.log(action, index);
             if (index == 0) {
@@ -242,21 +286,7 @@ export default {
                     Toast.fail('复制失败!'+err);
                 });
             } else if (index == 3) {
-                console.log('笔记截图');
-                const el = document.getElementById('richTextID')
-                console.log('el.scrollHeight', el.scrollHeight);
-                console.log('el.clientWidth', el.clientWidth);
-
-
-                showLoadingToast('截图中...');
-                cutImage(el).then(resole => {
-                    closeToast();
-                    Toast.success('截图已保存');
-                }).catch(reject => {
-                    closeToast();
-                    console.log('截图失败：' + JSON.stringify(reject));
-                    Toast.fail('截图失败：' + JSON.stringify(reject));
-                });
+                showScreenshotSheet.value = true;
             }
             else if (index == 4) {
                 showConfirmDialog({
@@ -281,17 +311,42 @@ export default {
                 });
             }
         }
+
+        const onSelectScreenshot = async (_action, index) => {
+            const format = index === 1 ? 'pdf' : 'image';
+            const el = document.getElementById('richTextID');
+            if (!el) {
+                Toast.fail('当前笔记内容尚未加载完成');
+                return;
+            }
+            screenshotProgress.value = { visible: true, message: '准备生成…', percent: 0 };
+            try {
+                const { exportLongScreenshot } = await import('@/plugin/longScreenshot.js');
+                const result = await exportLongScreenshot(el, {
+                    format,
+                    title: PageTitle.value,
+                    onProgress: updateScreenshotProgress,
+                });
+                if (result.cancelled) return;
+                if (result.fallback) {
+                    Toast.success('已导出到所选文件');
+                } else {
+                    Toast.success(format === 'pdf' ? 'PDF 已保存到下载目录' : '长截图已保存到相册');
+                }
+            } catch (error) {
+                console.error('导出长截图失败', error);
+                Toast.fail(`导出失败：${error?.message || error}`);
+            } finally {
+                screenshotProgress.value = { ...screenshotProgress.value, visible: false };
+            }
+        };
         //目录
         const showRightMenu = ref(false);
         const openMenu = () => {
-            queryData.value = false;
             showRightMenu.value = true;
             if (note_category_Id.value > 0) {
                 onLoadMenuData(note_category_Id.value);
             }
-        };
-        const onRightMenuClosed = (e)=>{
-            queryData.value = true;
         };
         const listMenu = ref([]);
         const menuRef = ref(null);
@@ -324,10 +379,10 @@ export default {
         }
         //flag 0上移 1下移
         const upmove = (flag, index) => {
-            var item1Id = 0;
-            var item1Timestamp = 0;
-            var item2Id = 0;
-            var item2Timestamp = 0;
+            var item1Id;
+            var item1Timestamp;
+            var item2Id;
+            var item2Timestamp;
             if (flag == 0) {
                 item1Id = listMenu.value[index].Id;
                 item1Timestamp = listMenu.value[index - 1].timestamp;
@@ -366,9 +421,6 @@ export default {
                 query: { Id: cId },
                 replace: true
             });
-            Id.value = cId;
-            document.querySelector('.richText').scrollTop = 0;
-            getNoteById(cId);
         }
         //添加新文章
         const addNote = () => {
@@ -380,19 +432,15 @@ export default {
         };
 
         return {
-            getValue,
-
             onClickLeft,
             onClickRight,
             PageTitle,
             title,
             categoryName,
             content,
-            tmepContent,
+            contentVersion,
+            conversionFailed,
             createTime,
-            actions,
-            showPopover,
-            onSelect,
             root,
             vheight,
             Id,
@@ -400,7 +448,10 @@ export default {
             showSheet,
             actionsSheet,
             onCancel,
-            onClosed,
+            showScreenshotSheet,
+            screenshotActions,
+            screenshotProgress,
+            onSelectScreenshot,
             selectSheet,
             noteContent,
 
@@ -413,7 +464,11 @@ export default {
             menuRef,
 
             goDetail,
-            onRightMenuClosed,
+            goDetailFromReader,
+            onReaderContentChange,
+            openExternalLink,
+            openReaderImage,
+            openReaderAttachment,
         };
     }
 }
@@ -454,6 +509,18 @@ export default {
         height: v-bind("vheight");
         word-wrap: break-word;
         padding-top: 12px;
+    }
+
+    .note-content-scroll {
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .note-loading {
+        padding: 48px 0;
+        color: var(--text-muted);
+        font-size: 13px;
+        text-align: center;
     }
 
     .leftMenu {
@@ -516,5 +583,53 @@ export default {
     text-overflow: ellipsis;
     margin: 0px;
     color: var(--text-primary);
+}
+
+.screenshot-progress {
+    position: fixed;
+    inset: 0;
+    z-index: 2000000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(0, 0, 0, 0.35);
+}
+
+.screenshot-progress-card {
+    width: min(320px, 100%);
+    padding: 20px 22px;
+    border-radius: var(--radius-card);
+    background: var(--bg-card);
+    box-shadow: 0 12px 32px rgba(var(--shadow-color-base), 0.18);
+}
+
+.screenshot-progress-title {
+    color: var(--text-primary);
+    font-size: 14px;
+    line-height: 1.5;
+    text-align: center;
+}
+
+.screenshot-progress-track {
+    height: 6px;
+    margin-top: 14px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--accent-light);
+}
+
+.screenshot-progress-bar {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width 0.2s ease;
+}
+
+.screenshot-progress-percent {
+    margin-top: 8px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    text-align: right;
 }
 </style>

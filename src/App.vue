@@ -8,85 +8,170 @@
   </router-view>
   <router-view name="NewNote">
   </router-view>
-  <router-view name="SearchNote" v-slot="{ Component }">
-    <keep-alive>
-      <component :is="Component" />
-    </keep-alive>
-  </router-view>
-  <van-tabbar route v-show="IsShowTabBar">
+  <van-tabbar route v-show="showTabBar">
     <van-tabbar-item icon="notes-o" to="/">笔记</van-tabbar-item>
     <van-tabbar-item icon="apps-o" to="/Category">归类</van-tabbar-item>
     <van-tabbar-item icon="calendar-o" to="/Calendar">日历</van-tabbar-item>
     <van-tabbar-item icon="setting-o" to="/Setting">设置</van-tabbar-item>
   </van-tabbar>
+  <div v-if="startupChecking" class="app-lock-screen app-lock-boot">
+    加载中…
+  </div>
+  <div v-else-if="appLocked" class="app-lock-screen" role="dialog" aria-modal="true"
+    aria-label="应用已锁定">
+    <div class="app-lock-card">
+      <van-icon name="lock" size="34" />
+      <h2 class="app-lock-title">应用已锁定</h2>
+      <p class="app-lock-message">
+        {{ lockBusy ? '正在验证身份…' : (lockError || '请验证身份后继续使用') }}
+      </p>
+      <van-button type="primary" block :loading="lockBusy" :disabled="lockBusy"
+        @click="retryUnlock">验证身份</van-button>
+      <van-button block plain class="app-lock-exit" @click="exitApp">退出应用</van-button>
+    </div>
+  </div>
 </template>
 <script>
-import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router';
-import { mapGetters, useStore } from 'vuex'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router';
 import { FingerprintVerification } from '@/plugin/fingerprint';
-import { Toast } from '@vant/compat';
+import { getAppContext } from '@/app/context.js';
+import { scheduleLegacyContentMigrationIfNeeded } from '@/app/legacyContentMigrationScheduler.js';
+import { scheduleLegacyPlaceholderRepairIfNeeded } from '@/app/legacyPlaceholderRepairScheduler.js';
+import { APP_LOCK_GRACE_MS, appLockErrorMessage, isRelockRequired } from '@/app/appLockPolicy.js';
 
 export default {
   setup() {
     const router = useRouter();
-
+    const route = useRoute();
+    const platform = getAppContext().platform;
     const active = ref(0);
+    const appLocked = ref(false);
+    const lockBusy = ref(false);
+    const lockError = ref('');
+    const startupChecking = ref(platform.kind === 'cordova');
+    const showTabBar = computed(() => (
+      !route.meta.hideTabBar && !appLocked.value && !startupChecking.value
+    ));
+    let started = false;
+    let authInFlight = false;
+    let backgroundedAt = 0;
 
-    const store = useStore();
-    //页面挂载后执行
-    onMounted(() => {
-      store.dispatch('startupDatabase').then(() => {
-        getLocalItemFn().then((data) => {
-          console.log('flag', data);
-          if (data == 'true') {
-            console.log('开启指纹解锁');
-            //指纹验证 验证成功之后这里不做其他的操作
-            FingerprintVerification().then((resolve) => {
-              console.log('FingerprintVerification' + JSON.stringify(resolve));
-              //Toast('FingerprintVerification' + JSON.stringify(resolve));
-              router.push({
-                path: '/',
-                replace:true,
-              })
-            }).catch(rs => {
-              console.log('FingerprintVerification',JSON.stringify(rs));
-              if(rs.code == 3){
-                navigator.app.exitApp(); //退出app
-              }else{
-                Toast(rs.msg);
-              }
-            });
-          } else {
-            console.log('不不不开启指纹解锁');
-            router.push({
-              path: '/',
-              replace:true,
-            })
-          }
+    const readLockEnabled = async () => {
+      if (platform.kind !== 'cordova') return false;
+      return Boolean(
+        await getAppContext().services.settings.getBoolean('openFingerprint', false),
+      );
+    };
+
+    const startApp = async () => {
+      if (started) return;
+      started = true;
+      try {
+        await router.replace({ path: '/' });
+        scheduleLegacyContentMigrationIfNeeded().catch((error) => {
+          console.warn('Unable to inspect legacy content migration state', error);
         });
+        scheduleLegacyPlaceholderRepairIfNeeded().catch((error) => {
+          console.warn('Unable to inspect legacy placeholder resources', error);
+        });
+        import('@/app/backupScheduler.js')
+          .then(({ scheduleAutoBackupIfNeeded }) => scheduleAutoBackupIfNeeded())
+          .catch((error) => {
+            console.warn('Unable to schedule automatic backup', error);
+          });
+        import('@/app/resourceGcScheduler.js')
+          .then(({ scheduleResourceGcIfNeeded }) => scheduleResourceGcIfNeeded())
+          .catch((error) => {
+            console.warn('Unable to schedule resource GC', error);
+          });
+      } catch (error) {
+        console.error('启动路由失败', error);
+      }
+    };
 
-        navigator.splashscreen.show();
-        window.setTimeout(() => {
-          navigator.splashscreen.hide();
-        }, 500);
-      }).catch((reject) => {
-        console.log('startupDatabase-err=>' + reject);
-      });
+    const unlock = async () => {
+      if (authInFlight) return;
+      authInFlight = true;
+      lockBusy.value = true;
+      lockError.value = '';
+      try {
+        await FingerprintVerification();
+        appLocked.value = false;
+        backgroundedAt = 0;
+        if (!started) await startApp();
+      } catch (error) {
+        console.warn('FingerprintVerification failed', error);
+        lockError.value = appLockErrorMessage(error);
+      } finally {
+        authInFlight = false;
+        lockBusy.value = false;
+      }
+    };
+
+    const onPause = () => {
+      backgroundedAt = Date.now();
+    };
+
+    const onResume = async () => {
+      const since = backgroundedAt;
+      backgroundedAt = 0;
+      if (authInFlight || appLocked.value || !since) return;
+      if (!isRelockRequired({
+        backgroundedAt: since,
+        resumedAt: Date.now(),
+        graceMs: APP_LOCK_GRACE_MS,
+      })) return;
+      try {
+        if (!(await readLockEnabled())) return;
+      } catch (error) {
+        console.warn('Unable to read app lock setting on resume', error);
+        return;
+      }
+      appLocked.value = true;
+      await unlock();
+    };
+
+    // 数据库已在 bootstrapApp() 中完成打开和迁移，这里只处理启动门禁与首屏路由。
+    onMounted(async () => {
+      if (platform.kind === 'cordova') {
+        document.addEventListener('pause', onPause);
+        document.addEventListener('resume', onResume);
+      }
+      let enabled = false;
+      try {
+        enabled = await readLockEnabled();
+      } catch (error) {
+        console.warn('Unable to read app lock setting at startup', error);
+      }
+      startupChecking.value = false;
+      if (enabled) {
+        appLocked.value = true;
+        await unlock();
+        return;
+      }
+      await startApp();
     });
 
-    const getLocalItemFn = async () => {
-      return await store.getters.getLocalItem(store.state.localFingerKey);
-    }
+    onUnmounted(() => {
+      if (platform.kind === 'cordova') {
+        document.removeEventListener('pause', onPause);
+        document.removeEventListener('resume', onResume);
+      }
+    });
 
     return {
-      active
+      active,
+      appLocked,
+      lockBusy,
+      lockError,
+      startupChecking,
+      showTabBar,
+      retryUnlock: unlock,
+      exitApp: () => {
+        navigator.app?.exitApp?.();
+      },
     };
-  },
-  computed: {
-    ...mapGetters([
-      'IsShowTabBar'
-    ])
   },
 }
 </script>
@@ -221,5 +306,51 @@ export default {
 
 .van-popup--round {
   border-radius: var(--radius-card) var(--radius-card) 0 0;
+}
+
+/* === App lock === */
+.app-lock-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--bg-page);
+}
+
+.app-lock-boot {
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.app-lock-card {
+  width: 100%;
+  max-width: 320px;
+  padding: 28px 22px 22px;
+  border-radius: var(--radius-card);
+  background: var(--bg-card);
+  text-align: center;
+  box-shadow: 0 12px 36px rgba(var(--shadow-color-base), 0.12);
+}
+
+.app-lock-title {
+  margin: 12px 0 8px;
+  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.app-lock-message {
+  min-height: 42px;
+  margin: 0 0 18px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.app-lock-exit {
+  margin-top: 10px;
 }
 </style>

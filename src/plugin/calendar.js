@@ -456,7 +456,7 @@ const calendar = {
         } else {
             objDate = new Date(y, parseInt(m) - 1, d);
         }
-        let i, leap = 0, temp = 0;
+        let i, leap, temp = 0;
         //修正ymd参数
         y = objDate.getFullYear();
         m = objDate.getMonth() + 1;
@@ -639,7 +639,7 @@ const calendar = {
         for (i = 1900; i < y; i++) {
             offset += this.lYearDays(i);
         }
-        let leap = 0, isAdd = false;
+        let leap, isAdd = false;
         for (i = 1; i < m; i++) {
             leap = this.leapMonth(y);
             if (!isAdd) {//处理闰月

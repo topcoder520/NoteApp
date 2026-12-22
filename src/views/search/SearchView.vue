@@ -14,14 +14,14 @@
 </template>
 <script>
 
-import { onUnmounted, ref, onMounted, onActivated, reactive } from 'vue';
+import { ref, reactive } from 'vue';
 import { useStore } from 'vuex';
 import { useRoute, useRouter } from 'vue-router';
 
 import NotesView from '../notes/NotesView.vue';
 
 export default {
-    name: "Search",
+    name: "SearchView",
     components: {
         NotesView,
     },
@@ -29,22 +29,6 @@ export default {
         const store = useStore()
         const route = useRoute();
         const router = useRouter();
-
-        //keep-alive 缓存的组件激活时调用
-        onMounted(() => {
-            store.commit('SelectTabBar', 1);
-            console.log('SelectTabBar加载');
-        });
-        onUnmounted(() => {
-            store.commit('SelectTabBar', -1);
-            console.log('SelectTabBar卸载');
-        });
-
-        onActivated(() => {
-            console.log('onActivated Search');
-            store.commit('SelectTabBar', 1);
-            console.log('route.query.CyId', route.query.CyId);
-        });
 
         const onClickLeft = () => {
             history.back();

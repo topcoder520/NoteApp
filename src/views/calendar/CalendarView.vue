@@ -147,8 +147,6 @@ export default {
             console.log("Cale actived");
 
             isActived.value = true;
-            store.commit('SelectTabBar', -1);
-            store.commit('SelectTabBar', -1);
             if (DateObj.Year == 0) {
                 const date = new Date();
                 DateObj.Year = date.getFullYear();
