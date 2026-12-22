@@ -119,8 +119,7 @@ NoteApp/
 │  ├─ store/
 │  │  ├─ index.js                 createStore，无 modules
 │  │  ├─ state.js                 全局状态
-│  │  ├─ getters.js               IsShowTabBar、getLocalItem
-│  │  ├─ mutations.js             设置数据库、刷新标志、TabBar、localStorage
+│  │  ├─ mutations.js             列表刷新标志
 │  │  ├─ actions.js               业务查询/写入与数据库初始化（核心）
 │  │  └─ actions_bak.js           旧实现残留，未被引用/注册
 │  ├─ plugin/
@@ -396,7 +395,7 @@ dispatch('getNoteListByPage', {
 
 - 参数 `CyId` 为知识库 Id；头部展示知识库标题和描述（`Content`）。
 - 构建树：
-  - `getCategoryList({CyNoteId: CyId})` 生成分类节点（key 为 `cy_<分类Id>`），并持久化展开状态；
+- `getCategoryList({CyNoteId: CyId})` 生成分类节点（key 为 `cy_<分类Id>`）；展开状态由详情页从 `app_setting.categoryTreeExpandedKeys` 读取；
   - `getNoteListByParentId({ParentId: CyId})` 取该知识库下全部笔记；
   - 无分类的笔记（`note_category_Id=0`）插入根级；有分类的笔记作为对应分类节点的子项。
   - 分类按 `Timestamp` 排序；未分类笔记代码按时间戳插入；分类下笔记由查询按分类、时间排序后追加。
@@ -408,7 +407,7 @@ dispatch('getNoteListByPage', {
   2. 返回目标知识库 → 点击目标分类 → 若剪贴板符合条件则出现“笔记移动到此分类”；
   3. 确认后调用 `updateNoteCategory`，把 `Category` 更新为 `知识库标题/分类名`，`ParentId` 设为目标知识库，`note_category_Id` 设为目标分类；
   4. 成功后刷新并清空剪贴板。
-- 展开状态持久化：展开时写 `localStorage['cy_<分类Id>']`，收起时删除。
+- 展开状态持久化：展开/收起时更新 `app_setting.categoryTreeExpandedKeys`（JSON 键数组）；旧 `localStorage['cy_<分类Id>']` 只在启动迁移时读取一次。
 - 顶部按钮：
   - 搜索 → `/Search?CyId=<知识库Id>&CaId=<当前选中分类>&kw=&lz=1`；
   - 添加笔记 → `/AddNote?Id=0&CyId=<知识库Id>&NCId=<当前选中分类>&State=0`；
@@ -593,9 +592,9 @@ State：
 | `RefreshListState` | false | 跨页面通知列表刷新 |
 | `localFingerKey` | `'openFingerprint'` | localStorage 中指纹开关的 key |
 
-Mutations：`SelectTabBar`、`setDatabase`、`setRefreshListState`、`setLocalItem`、`removeLocalItem`。
+Mutations：`setRefreshListState`。
 
-Getters：`IsShowTabBar`、`getLocalItem(key)`（返回直接读 localStorage 的函数）。
+Getters：无（2.0 已移除旧 TabBar 和 localStorage getter）。
 
 数据库实例放在响应式 state 中只是为方便全局取用；它不是 UI 状态。
 
@@ -824,10 +823,10 @@ browser 平台下前三个为空字符串 `""`。
 
 | key | 值 | 位置 |
 |---|---|---|
-| `openFingerprint` | `"true"` / 其他 | 设置页开关；App.vue 启动门禁 |
-| `cy_<分类Id>` | `cy_<分类Id>`（非空即视为展开） | CategoryDetailView 记录分类树展开状态 |
+| `openFingerprint` | `"true"` / 其他 | 仅作为旧值读取；启动时迁移到 `app_setting` 并删除 |
+| `cy_<分类Id>` | `cy_<分类Id>`（非空视为展开） | 仅作为旧值读取；启动时迁移到 `app_setting.categoryTreeExpandedKeys` 并删除 |
 
-localStorage 属于 WebView 来源域数据，和数据库分离；清理应用数据/WebView 数据时会一起丢失。
+2.0 起运行期 UI 状态均保存在数据库；localStorage 只用于读取旧来源域数据。旧 `cy_*` 值在写库成功后才删除，失败时下次启动可重试。
 
 ### 11.6 指纹流程
 

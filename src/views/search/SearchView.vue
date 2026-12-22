@@ -15,7 +15,7 @@
 <script>
 
 import { ref, reactive } from 'vue';
-import { useStore } from 'vuex';
+import { getServices } from '@/app/context.js';
 import { useRoute, useRouter } from 'vue-router';
 
 import NotesView from '../notes/NotesView.vue';
@@ -26,7 +26,7 @@ export default {
         NotesView,
     },
     setup() {
-        const store = useStore()
+        const services = getServices();
         const route = useRoute();
         const router = useRouter();
 
@@ -68,12 +68,11 @@ export default {
             { text: '全部分类', value: -1 },
         ];
         const getCyNoteList = () => {
-            store.dispatch('getCyNoteList').then((resolve) => {
-                var listData = resolve;
+            services.knowledgeBases.listAllKnowledgeBases().then((listData) => {
                 console.log('getCyNoteList=>' + JSON.stringify(listData));
                 for (let i = 0; i < listData.length; i++) {
                     var item = listData[i];
-                    option1.push({ text: item.Title + ' (' + item.TotalNoteNum + ')', value: item.Id, num: item.TotalNoteNum });
+                    option1.push({ text: item.title + ' (' + item.totalNotes + ')', value: item.id, num: item.totalNotes });
                 }
                 if (!CyId.value) {
                     CyId.value = 0;
@@ -98,13 +97,13 @@ export default {
                     }
                 }
             }
-            store.dispatch('getCategoryList', { CyNoteId: val }).then((resolve) => {
-                var listData = resolve;
+            services.categories.listByKnowledgeBase(val).then((listData) => {
                 console.log('getCategoryList=>' + JSON.stringify(listData));
                 let totalNum = 0;
                 for (let i = 0; i < listData.length; i++) {
-                    totalNum += listData[i].TotalNoteNum;
-                    option2.push({ value: listData[i].Id, text: listData[i].CName + ' (' + listData[i].TotalNoteNum + ')' });
+                    const totalNotes = listData[i].totalNotes ?? 0;
+                    totalNum += totalNotes;
+                    option2.push({ value: listData[i].id, text: listData[i].name + ' (' + totalNotes + ')' });
                 }
                 if(selOption != null){
                     notCategoryItem.text = '未分类(' + (selOption.num - totalNum) + ')'

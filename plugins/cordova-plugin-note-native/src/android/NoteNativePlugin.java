@@ -1464,6 +1464,19 @@ public class NoteNativePlugin extends CordovaPlugin {
         output.flush();
     }
 
+    private boolean deleteExportedDocument(Uri targetUri) {
+        ContentResolver resolver = cordova.getActivity().getContentResolver();
+        try {
+            if (resolver.delete(targetUri, null, null) > 0) return true;
+        } catch (Exception ignored) {
+        }
+        try {
+            return DocumentsContract.deleteDocument(resolver, targetUri);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private File localFileFromPath(String rawPath) throws IOException {
         if (rawPath == null || rawPath.isEmpty()) throw new IOException("缺少文件路径");
         Uri parsed = Uri.parse(rawPath);
@@ -1932,7 +1945,7 @@ public class NoteNativePlugin extends CordovaPlugin {
                 OperationState operation = null;
                 try {
                     if (sourceFile == null) throw new IOException("源文件不存在");
-                    operation = beginOperation("正在写入备份文件", sourceFile.length(), false);
+                    operation = beginOperation("正在写入备份文件", sourceFile.length(), true);
                     try (InputStream input =
                                  new BufferedInputStream(new FileInputStream(sourceFile));
                          OutputStream output = cordova.getActivity()
@@ -1943,6 +1956,7 @@ public class NoteNativePlugin extends CordovaPlugin {
                         long copied = 0;
                         int read;
                         while ((read = input.read(buffer)) != -1) {
+                            checkOperationCancelled(operation);
                             copied += read;
                             output.write(buffer, 0, read);
                             markOperation(operation, copied);
@@ -1956,7 +1970,20 @@ public class NoteNativePlugin extends CordovaPlugin {
                     result.put("size", sourceFile.length());
                     callback.success(result);
                 } catch (Exception error) {
-                    callback.error("exportFile result failed: " + error.getMessage());
+                    if (operation != null && operation.cancelled) {
+                        boolean cleanupFailed = !deleteExportedDocument(targetUri);
+                        try {
+                            JSONObject result = new JSONObject();
+                            result.put("cancelled", true);
+                            result.put("cleanupFailed", cleanupFailed);
+                            callback.success(result);
+                        } catch (JSONException jsonError) {
+                            callback.error(
+                                    "exportFile result failed: " + jsonError.getMessage());
+                        }
+                    } else {
+                        callback.error("exportFile result failed: " + error.getMessage());
+                    }
                 } finally {
                     if (operation != null) endOperation(operation);
                 }

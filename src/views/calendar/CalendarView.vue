@@ -18,7 +18,7 @@
 <script>
 import { useWindowSize } from '@vant/use';
 import { ref, onMounted, computed, reactive, onActivated, onDeactivated } from 'vue';
-import { useStore } from 'vuex';
+import { getServices } from '@/app/context.js';
 import { calendar } from '@/plugin/calendar';
 import { getPreMonths, getNextMonths } from '@/util/date';
 import { useRouter } from 'vue-router';
@@ -34,14 +34,14 @@ export default {
 
         const router = useRouter();
 
-        const store = useStore();
+        const services = getServices();
 
         const vheight = ref('100%');
         const { height } = useWindowSize();
         //获取日历数据
         const caleListData = reactive({});
         const getCaleListData = async (Year, Month) => {
-            const listData = await store.dispatch('getNoteListNearMonth', { Year: Year, Month: Month });
+            const listData = await services.notes.listNotesNearMonths({ year: Year, month: Month });
             console.log('getNoteListNearMonth=>' + JSON.stringify(listData));
             var YearMonthData1 = [];
             var YearMonthData2 = [];
@@ -50,11 +50,11 @@ export default {
             const nextData = getNextMonths(Year, Month);
             for (let index = 0; index < listData.length; index++) {
                 const item = listData[index];
-                if (item.Year == Year && item.Month == Month) {
+                if (item.year == Year && item.month == Month) {
                     YearMonthData1.push(item);
-                } else if (item.Year == preData.Year && item.Month == preData.Month) {
+                } else if (item.year == preData.Year && item.month == preData.Month) {
                     YearMonthData2.push(item);
-                } else if (item.Year == nextData.Year && item.Month == nextData.Month) {
+                } else if (item.year == nextData.Year && item.month == nextData.Month) {
                     YearMonthData3.push(item);
                 }
             }
@@ -188,7 +188,7 @@ export default {
             if (data && data.length > 0) {
                 for (let index = 0; index < data.length; index++) {
                     const item = data[index];
-                    if (item.Day == d) {
+                    if (item.day == d) {
                         day.topInfo = 1;
                         break;
                     }

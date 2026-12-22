@@ -7,6 +7,7 @@ import {
   copyLegacyOriginStorage,
   migrateLegacyWebSettings,
 } from './legacyWebSettingsMigration.js';
+import { migrateLegacyCategoryTreeState } from './categoryTreeState.js';
 
 /**
  * Platform + database bootstrap. The Vue app must not be mounted until this
@@ -38,6 +39,16 @@ export async function bootstrapApp() {
     console.warn('Legacy web origin storage copy skipped', originCopy.error || originCopy.status);
   } else {
     await migrateLegacyWebSettings(context.services);
+  }
+  try {
+    const migratedExpansionKeys = await migrateLegacyCategoryTreeState(
+      context.services.settings,
+    );
+    if (migratedExpansionKeys > 0) {
+      console.info(`Migrated ${migratedExpansionKeys} category tree keys`);
+    }
+  } catch (error) {
+    console.warn('Unable to migrate category tree expansion state', error);
   }
   return context;
 }

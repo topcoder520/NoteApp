@@ -30,6 +30,11 @@ import { useRouter, useRoute } from 'vue-router';
 import { useStore } from 'vuex';
 import { Toast } from '@/util/toast';
 import { pasteText, clearText } from '@/plugin/clipboard';
+import { getServices } from '@/app/context.js';
+import {
+  loadExpandedCategoryKeys,
+  setCategoryExpanded,
+} from '@/app/categoryTreeState.js';
 
 import { DownOutlined } from '@ant-design/icons-vue';
 import { Tree } from 'ant-design-vue';
@@ -49,13 +54,16 @@ export default {
     const route = useRoute();
     const store = useStore();
 
-    const getLocalItemFn = async (key) => {
-      return await store.getters.getLocalItem(key);
-    }
-
     const CyId = ref(!route.query.CyId ? 0 : Number(route.query.CyId));
     console.log(CyId.value)
     const expandedKeys = ref([]);
+    loadExpandedCategoryKeys(getServices().settings)
+      .then((keys) => {
+        expandedKeys.value = keys;
+      })
+      .catch((error) => {
+        console.warn('无法加载知识库目录展开状态', error);
+      });
     const getNoteListByParentId = (PId) => {
       store.dispatch('getCategoryList', { CyNoteId: PId }).then((resolve) => {
         var listData = resolve;
@@ -69,11 +77,6 @@ export default {
             class: 'cyLParentNote',
             timestamp: listData[i].Timestamp,
             children: []
-          });
-          getLocalItemFn('cy_' + listData[i].Id).then((val) => {
-            if (val) {
-              expandedKeys.value.push(val);
-            }
           });
         }
 
@@ -218,11 +221,10 @@ export default {
     const expandNode = (key, e) => {
       console.log(key, e);
       //NCId.value = -1;
-      if (e.expanded) {//展开
-        store.commit('setLocalItem', { key: e.node.key, val: e.node.key });
-      } else {
-        store.commit('removeLocalItem', e.node.key);
-      }
+      setCategoryExpanded(getServices().settings, e.node.key, e.expanded)
+        .catch((error) => {
+          console.warn('无法保存知识库目录展开状态', error);
+        });
     };
 
     const onSearch = () => {

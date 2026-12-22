@@ -159,12 +159,6 @@ export async function getNoteListByParentId(_context, { ParentId } = {}) {
   return rows.map((note) => mapNote(note));
 }
 
-export async function getNoteListNearMonth(_context, { Year, Month } = {}) {
-  const services = getServices();
-  const rows = await services.notes.listNotesNearMonths({ year: Year, month: Month });
-  return rows.map((note) => mapNote(note));
-}
-
 export async function addNote(_context, payload = {}) {
   const services = getServices();
   const id = await services.notes.createNote({
