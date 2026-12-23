@@ -22,17 +22,25 @@
     </div>
     <van-popup v-model:show="showPopup" @click-overlay="cancelPop" position="bottom"
         class="calendar-notes-popup" :style="{ height: '80%' }">
-        <div v-if="selectedDateAlarms.length" class="calendar-day-alarms">
-            <van-icon name="bell" size="14" />
-            <span class="calendar-day-alarms-label">当天闹钟</span>
-            <div class="calendar-day-alarms-scroll">
-                <span v-for="alarm in selectedDateAlarms" :key="alarm.id" class="calendar-day-alarm">
-                    <strong>{{ formatAlarmTime(alarm.triggerAt) }}</strong>
-                    <span>{{ alarm.content }}</span>
-                </span>
-            </div>
+        <div class="calendar-notes-popup-content"
+            :class="{ 'has-day-alarms': selectedDateAlarms.length > 0 }">
+            <section v-if="selectedDateAlarms.length" class="calendar-day-alarms"
+                :aria-label="selectedDateAlarmHeading">
+                <div class="calendar-day-alarms-heading">
+                    <span class="calendar-day-alarms-title">
+                        <van-icon name="bell" size="14" /> {{ selectedDateAlarmHeading }}
+                    </span>
+                    <span class="calendar-day-alarms-count">{{ selectedDateAlarms.length }} 个</span>
+                </div>
+                <div class="calendar-day-alarms-list">
+                    <div v-for="alarm in selectedDateAlarms" :key="alarm.id" class="calendar-day-alarm">
+                        <span class="calendar-day-alarm-time">{{ formatAlarmTime(alarm.triggerAt) }}</span>
+                        <span class="calendar-day-alarm-content">{{ alarm.content }}</span>
+                    </div>
+                </div>
+            </section>
+            <notes-view :Date="DateObj" :IsAll="true" :ShowNavBar="false" @openNotedetail="openNotedetail"></notes-view>
         </div>
-        <notes-view :Date="DateObj" :IsAll="true" :ShowNavBar="false" @openNotedetail="openNotedetail"></notes-view>
     </van-popup>
 </template>
 <script>
@@ -41,7 +49,12 @@ import { ref, onMounted, computed, reactive, onActivated, onDeactivated } from '
 import { getServices } from '@/app/context.js';
 import { calendar } from '@/plugin/calendar';
 import { calendarAlarmSupported, listCalendarAlarms } from '@/plugin/calendarAlarm.js';
-import { alarmDateKey, formatAlarmTime, groupAlarmsByDate } from '@/app/calendarAlarm.js';
+import {
+    alarmDateKey,
+    alarmDayHeading,
+    formatAlarmTime,
+    groupAlarmsByDate,
+} from '@/app/calendarAlarm.js';
 import { getPreMonths, getNextMonths } from '@/util/date';
 import { useRouter } from 'vue-router';
 
@@ -230,6 +243,11 @@ export default {
             const date = new Date(DateObj.Year, DateObj.Month - 1, DateObj.Day).getTime();
             return alarmsByDate.value.get(alarmDateKey(date)) || [];
         });
+        const selectedDateAlarmHeading = computed(() => alarmDayHeading(
+            DateObj.Year,
+            DateObj.Month,
+            DateObj.Day,
+        ));
         const SelectDate = (value) => {
             const _time = new Date(value);
             const y = _time.getFullYear();
@@ -360,6 +378,7 @@ export default {
             showPopup,
             DateObj,
             selectedDateAlarms,
+            selectedDateAlarmHeading,
             formatAlarmTime,
             cancelPop,
             openNotedetail,
@@ -442,53 +461,78 @@ export default {
     }
 }
 
-.calendar-day-alarms {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    z-index: 1001;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    box-sizing: border-box;
-    height: 46px;
-    padding: 0 14px;
-    overflow: hidden;
-    border-bottom: 1px solid var(--border-light);
-    background: var(--bg-card);
-    color: var(--accent-dark);
+.calendar-notes-popup-content.has-day-alarms .list-box {
+    margin-top: 0;
 }
 
-.calendar-day-alarms-label {
+.calendar-day-alarms {
+    box-sizing: border-box;
+    margin: 10px 12px 4px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-input);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    box-shadow: 0 2px 12px rgba(var(--shadow-color-base), 0.04);
+}
+
+.calendar-day-alarms-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.calendar-day-alarms-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--accent-dark);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.calendar-day-alarms-count {
     flex: none;
     color: var(--text-secondary);
     font-size: 11px;
 }
 
-.calendar-day-alarms-scroll {
+.calendar-day-alarms-list {
     display: flex;
-    flex: 1;
-    align-items: center;
-    gap: 12px;
-    min-width: 0;
-    overflow-x: auto;
-    white-space: nowrap;
-    scrollbar-width: none;
+    flex-direction: column;
+    max-height: 24vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
 }
 
 .calendar-day-alarm {
-    display: inline-flex;
-    flex: none;
-    align-items: baseline;
-    gap: 4px;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 7px 0;
     color: var(--text-primary);
-    font-size: 11px;
+    font-size: 13px;
+    line-height: 1.45;
+}
 
-    strong {
-        color: var(--accent-dark);
-        font-size: 13px;
-        font-variant-numeric: tabular-nums;
-    }
+.calendar-day-alarm + .calendar-day-alarm {
+    border-top: 1px solid var(--border-light);
+}
+
+.calendar-day-alarm-time {
+    flex: 0 0 auto;
+    min-width: 42px;
+    color: var(--accent-dark);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.calendar-day-alarm-content {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 </style>

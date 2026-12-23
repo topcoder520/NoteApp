@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   alarmDateKey,
+  alarmDayHeading,
   combineAlarmDateTime,
   formatAlarmDate,
   formatAlarmTime,
@@ -64,5 +65,12 @@ describe('calendar alarm validation and formatting', () => {
     expect(groups.get('2026-12-24').map((alarm) => alarm.id)).toEqual(['tomorrow', 'later']);
     expect(groups.get('2026-12-25').map((alarm) => alarm.id)).toEqual(['after']);
     expect(groups.has('2026-12-23')).toBe(false);
+  });
+
+  it('labels an alarm group with the selected date', () => {
+    const now = new Date(2026, 11, 23, 15, 0, 0, 0);
+    expect(alarmDayHeading(2026, 12, 23, now)).toBe('当天闹钟');
+    expect(alarmDayHeading(2026, 12, 24, now)).toBe('12月24日闹钟');
+    expect(alarmDayHeading(2027, 1, 1, now)).toBe('2027年1月1日闹钟');
   });
 });

@@ -99,3 +99,16 @@ export function groupAlarmsByDate(alarms, now = Date.now()) {
   }
   return groups;
 }
+
+export function alarmDayHeading(year, month, day, now = new Date()) {
+  const today = now instanceof Date ? now : new Date(now);
+  if (
+    year === today.getFullYear()
+    && month === today.getMonth() + 1
+    && day === today.getDate()
+  ) {
+    return '当天闹钟';
+  }
+  if (year === today.getFullYear()) return `${month}月${day}日闹钟`;
+  return `${year}年${month}月${day}日闹钟`;
+}
