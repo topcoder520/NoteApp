@@ -3,7 +3,10 @@
     <div class="calendar-alarm-page">
         <div class="alarm-hint">
             <van-icon name="bell" size="20" />
-            <p>到点后即使应用已关闭，系统也会通过通知提醒。无需保持应用在前台。</p>
+            <p>
+                到点后即使界面已关闭也会通过通知提醒；有闹钟时会出现“日历闹钟”常驻通知。
+                请按 Home 或返回键离开，不要从最近任务中划掉或“强行停止”应用，否则系统会取消该应用的闹钟。
+            </p>
         </div>
         <div v-if="!supported" class="alarm-unsupported">当前环境不支持日历闹钟。</div>
         <template v-else>

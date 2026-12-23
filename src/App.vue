@@ -72,6 +72,16 @@ export default {
         });
     };
 
+    const restoreCalendarAlarms = () => {
+      import('@/plugin/calendarAlarm.js')
+        .then(({ calendarAlarmSupported, restoreCalendarAlarms: restore }) => {
+          if (calendarAlarmSupported()) return restore();
+        })
+        .catch((error) => {
+          console.warn('Unable to restore calendar alarms', error);
+        });
+    };
+
     const startApp = async () => {
       if (started) return;
       started = true;
@@ -84,6 +94,7 @@ export default {
           console.warn('Unable to inspect legacy placeholder resources', error);
         });
         scheduleBackupCheck();
+        restoreCalendarAlarms();
         import('@/app/resourceGcScheduler.js')
           .then(({ scheduleResourceGcIfNeeded }) => scheduleResourceGcIfNeeded())
           .catch((error) => {
@@ -104,6 +115,7 @@ export default {
         appLocked.value = false;
         backgroundedAt = 0;
         if (!started) await startApp();
+        restoreCalendarAlarms();
       } catch (error) {
         console.warn('FingerprintVerification failed', error);
         lockError.value = appLockErrorMessage(error);
@@ -138,7 +150,10 @@ export default {
           await unlock();
         }
       }
-      if (started && !appLocked.value) scheduleBackupCheck();
+      if (started && !appLocked.value) {
+        scheduleBackupCheck();
+        restoreCalendarAlarms();
+      }
     };
 
     // 数据库已在 bootstrapApp() 中完成打开和迁移，这里只处理启动门禁与首屏路由。

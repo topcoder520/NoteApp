@@ -99,6 +99,9 @@ copyFileToDatabase: function (options, success, error) {
     },
     getCalendarAlarmStatus: function (success, error) {
         exec(success, error, 'NoteNative', 'getCalendarAlarmStatus', []);
+    },
+    restoreCalendarAlarms: function (success, error) {
+        exec(success, error, 'NoteNative', 'restoreCalendarAlarms', []);
     }
 };
 

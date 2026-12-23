@@ -47,3 +47,7 @@ export function cancelCalendarAlarm(id) {
 export function getCalendarAlarmStatus() {
   return callNativeWithoutOptions('getCalendarAlarmStatus');
 }
+
+export function restoreCalendarAlarms() {
+  return callNativeWithoutOptions('restoreCalendarAlarms');
+}

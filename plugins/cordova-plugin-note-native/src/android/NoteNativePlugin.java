@@ -300,6 +300,10 @@ public class NoteNativePlugin extends CordovaPlugin {
             getCalendarAlarmStatus(callbackContext);
             return true;
         }
+        if ("restoreCalendarAlarms".equals(action)) {
+            restoreCalendarAlarms(callbackContext);
+            return true;
+        }
         return false;
     }
 
@@ -339,6 +343,18 @@ public class NoteNativePlugin extends CordovaPlugin {
             callbackContext.success(NoteNativeCalendarAlarms.getStatus(context));
         } catch (Exception error) {
             callbackContext.error("getCalendarAlarmStatus failed: " + error.getMessage());
+        }
+    }
+
+    private void restoreCalendarAlarms(CallbackContext callbackContext) {
+        try {
+            Context context = cordova.getActivity().getApplicationContext();
+            NoteNativeCalendarAlarms.restoreAll(context);
+            JSONObject result = new JSONObject();
+            result.put("restored", NoteNativeCalendarAlarms.countUpcoming(context));
+            callbackContext.success(result);
+        } catch (Exception error) {
+            callbackContext.error("restoreCalendarAlarms failed: " + error.getMessage());
         }
     }
 

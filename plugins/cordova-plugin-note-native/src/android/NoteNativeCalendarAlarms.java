@@ -38,6 +38,7 @@ final class NoteNativeCalendarAlarms {
     private static final String CHANNEL_ID = "note_native_calendar_alarms";
     private static final String DEFAULT_CONTENT = "日历提醒";
     private static final int MAX_CONTENT_LENGTH = 80;
+    private static final long RESTORE_GRACE_MS = 60000L;
 
     private NoteNativeCalendarAlarms() {}
 
@@ -163,6 +164,7 @@ final class NoteNativeCalendarAlarms {
         cancelPendingIntent(context, id);
         boolean exact = schedule(context, alarm);
         writeAlarms(context, next);
+        syncKeeper(context);
 
         JSONObject result = new JSONObject(alarm.toString());
         result.put("exact", exact);
@@ -213,6 +215,7 @@ final class NoteNativeCalendarAlarms {
                     .getApplicationContext()
                     .getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null) manager.cancel(notificationId(id));
+            syncKeeper(context);
         }
         JSONObject result = new JSONObject();
         result.put("cancelled", cancelled);
@@ -240,16 +243,57 @@ final class NoteNativeCalendarAlarms {
         long now = System.currentTimeMillis();
         for (int index = 0; index < alarms.length(); index += 1) {
             JSONObject alarm = alarms.optJSONObject(index);
-            if (alarm == null || alarm.optLong("triggerAt", 0L) <= now) continue;
+            if (alarm == null) continue;
+            long triggerAt = alarm.optLong("triggerAt", 0L);
+            // Do not drop an alarm that is due while the app is starting or
+            // resuming. A small grace window lets AlarmManager deliver it now,
+            // instead of racing with the receiver and losing the reminder.
+            if (triggerAt <= now - RESTORE_GRACE_MS) continue;
             try {
                 schedule(context, alarm);
                 kept.put(alarm);
             } catch (Exception ignored) {
                 // Keep the alarm so a later boot/update can retry it.
-                kept.put(alarm);
+                if (triggerAt > now) kept.put(alarm);
             }
         }
         writeAlarms(context, kept);
+        syncKeeper(context);
+    }
+
+    static synchronized int countUpcoming(Context context) {
+        JSONArray alarms = readAlarms(context);
+        long now = System.currentTimeMillis();
+        int count = 0;
+        for (int index = 0; index < alarms.length(); index += 1) {
+            JSONObject alarm = alarms.optJSONObject(index);
+            if (alarm != null && alarm.optLong("triggerAt", 0L) > now) count += 1;
+        }
+        return count;
+    }
+
+    /**
+     * Keeps a low-importance foreground service alive while there are pending
+     * alarms. Some OEM launchers treat swiping a task from Recents as a
+     * force-stop, which cancels AlarmManager entries. A non-sticky-to-task
+     * foreground service keeps the app process alive across that gesture.
+     */
+    private static void syncKeeper(Context context) {
+        Intent intent = new Intent(context.getApplicationContext(),
+                NoteNativeAlarmService.class);
+        try {
+            if (countUpcoming(context) > 0) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.getApplicationContext().startForegroundService(intent);
+                } else {
+                    context.getApplicationContext().startService(intent);
+                }
+            } else {
+                context.getApplicationContext().stopService(intent);
+            }
+        } catch (RuntimeException ignored) {
+            // Alarms remain scheduled even if a keeper start is restricted.
+        }
     }
 
     static synchronized void deliver(Context context, Intent intent) {
@@ -278,6 +322,7 @@ final class NoteNativeCalendarAlarms {
                 context,
                 id,
                 delivered.optString("content", DEFAULT_CONTENT));
+        syncKeeper(context);
     }
 
     private static void ensureNotificationChannel(Context context) {

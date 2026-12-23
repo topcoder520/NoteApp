@@ -1257,8 +1257,8 @@
   提醒内容、日期、时间，下方列出待触发闹钟，支持确认后取消；打开时读取系统通知/精确闹钟状态，
   权限不足时显示提示。提醒页在回到前台（Cordova `resume`、`visibilitychange`）、路由激活和每 30 秒
   刷新，避免闹钟已触发后仍显示旧条目。
-- 调度实现：使用 Android 系统 `AlarmManager` + `BroadcastReceiver`，不是常驻前台的 Service。
-  `NoteNativeCalendarAlarms` 把一次性闹钟（id/content/triggerAt）保存在应用 SharedPreferences
+- 调度实现：使用 Android 系统 `AlarmManager` + `BroadcastReceiver` 触发；另配一个低优先级前台
+  keep-alive 服务（见下节），它本身不负责触发闹钟。`NoteNativeCalendarAlarms` 把一次性闹钟（id/content/triggerAt）保存在应用 SharedPreferences
   （`note_native_calendar_alarms`）；`AlarmManager.setExactAndAllowWhileIdle(RTC_WAKEUP, ...)` 调度，
   进程被系统杀掉仍由系统唤醒接收器；`getStatus` 在精确闹钟权限受限时回退 `setAndAllowWhileIdle`，
   返回实际是否精确调度。触发时 `NoteNativeAlarmReceiver` 删除持久条目、创建高优先级“日历闹钟”通知频道
@@ -1287,6 +1287,40 @@
 - 测试：新增 `tests/app/calendarAlarm.test.js`（日期时间校验/格式化）与
   `tests/e2e/calendar-alarm.spec.js`（日历入口到闹钟页）；单元/集成测试 **121** 个通过，
   浏览器 E2E **19** 个通过；JS lint 0；Debug APK 16 KB 静态校验通过。
+
+### 闹钟未触发根因、调度恢复与后台保活（2026-12-23 12:18）
+
+- 用户反馈：设置“吃午饭”（12:07）和“日历提醒”（12:10）后，应用运行或关闭都未提醒。现场检查：
+  SharedPreferences 中这两条仍然存在，但 `dumpsys alarm` **没有该包的待触发条目**；event log 在
+  12:06:27 和 12:09:12 记录了 `am_kill ... stop com.github.topcoder520 ... iAwareF[SystemManager]`
+  与 `PACKAGE_RESTARTED`，没有 `CALENDAR_ALARM` 接收器日志或通知。12:06:27 是上一轮收尾复验时
+  重新 `adb install -r` + 强制停止验证包导致：安装/强制停止会清空 AlarmManager，但 SharedPreferences
+  仍在。12:09:12 对应随后把应用从最近任务划掉（见下）；这也会触发系统强停并清空调度。
+  两条已过期记录均因此没有触发；该轮复验安装的时序问题由开发者验证步骤造成，需向用户说明。
+- 修复 1（补回调度）：新增 native `restoreCalendarAlarms`，`App.vue` 在启动、解锁、每次恢复前台时调用；
+  从 SharedPreferences 重新调度尚未到期的条目，清理超过 60 秒宽限期的过期条目。最近 60 秒内已到期
+  的记录会立即由 AlarmManager 触发，避免应用启动/恢复时与接收器竞态而丢提醒。
+- 修复 2（后台保活）：新增 `NoteNativeAlarmService`（`android:stopWithTask="false"`，前台服务），有
+  待触发闹钟时显示低优先级常驻通知“日历闹钟 / 有 N 个闹钟待提醒”，在设置/恢复/触发后更新计数，
+  最后一个闹钟触发或取消后自动停止并移除通知；清单加入 `FOREGROUND_SERVICE`。服务不是触发者，
+  触发仍由 AlarmManager + Receiver 完成。提醒页顶部说明已改为“按 Home 或返回键离开，不要从最近
+  任务中划掉或强行停止”，并说明会出现常驻通知。
+- Android 10 真机补充验证：
+  - 设置 +1h“服务清理测试”→ `dumpsys activity services` 显示 `NoteNativeAlarmService`
+    `isForeground=true`、通知“有 1 个闹钟待提醒”；native 取消后服务记录消失，`dumpsys alarm` 无该包
+    待触发条目；
+  - 设置“启动恢复测试” → force-stop → 重新打开应用 → 该条目重新出现在 AlarmManager 且前台服务
+    重新运行；取消后服务停止、SharedPreferences 为 `[]`；
+  - 设置“恢复宽限测试”+10s → force-stop → 等 17s 后重新打开 → 立即发出“日历闹钟：恢复宽限测试”
+    通知，SharedPreferences 清空；验证了 60 秒宽限补发路径；
+  - 设置“白名单关闭测试” → 按 **返回键** 关闭 Activity（pid 仍在、AlarmManager 条目 5 个）→
+    到点 12:18:29 收到通知，触发后 SharedPreferences 为 `[]`，前台服务停止；
+  - 从最近任务**划掉卡片**复验（无论有无前台服务、即使已加入 Doze 白名单）：系统立即 `am_kill`
+    进程、停止服务并清空 AlarmManager（5→0 条），`PACKAGE_RESTARTED` 广播；`am_schedule_service_restart`
+    也未能恢复。这是该华为 ROM 的“强停”语义，普通应用/AlarmManager/前台服务的常规手段无法在强停
+    后自恢复；要保证提醒，用户需按 Home 或返回键，或在系统最近任务中锁定应用，不能划掉/强行停止。
+  - 开机恢复接收器仍未做真实重启验证（此前说明仍适用）。
+- 测试基线不变：单元/集成 **121**、E2E **19**、lint 0、APK 16 KB 校验通过。
 
 ## 尚未完成（后续轮次继续）
 
