@@ -78,3 +78,24 @@ export function formatAlarmTime(timestamp) {
   if (Number.isNaN(date.getTime())) return '';
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
+
+export function alarmDateKey(timestamp) {
+  const date = new Date(Number(timestamp));
+  if (Number.isNaN(date.getTime())) return '';
+  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+}
+
+export function groupAlarmsByDate(alarms, now = Date.now()) {
+  const groups = new Map();
+  for (const alarm of Array.isArray(alarms) ? alarms : []) {
+    const triggerAt = Number(alarm?.triggerAt);
+    if (!Number.isFinite(triggerAt) || triggerAt <= now) continue;
+    const key = alarmDateKey(triggerAt);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(alarm);
+  }
+  for (const items of groups.values()) {
+    items.sort((left, right) => Number(left.triggerAt) - Number(right.triggerAt));
+  }
+  return groups;
+}

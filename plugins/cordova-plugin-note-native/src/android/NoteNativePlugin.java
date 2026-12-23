@@ -1,6 +1,7 @@
 package com.github.topcoder520.notenative;
 
 import android.annotation.SuppressLint;
+import android.Manifest;
 import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.ContentValues;
@@ -27,6 +28,7 @@ import android.system.Os;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.util.Base64;
 import android.webkit.MimeTypeMap;
 import android.webkit.JavascriptInterface;
@@ -87,6 +89,7 @@ public class NoteNativePlugin extends CordovaPlugin {
     private static final int REQUEST_PICK_FILES = 0x4E41;
     private static final int REQUEST_EXPORT_FILE = 0x4E42;
     private static final int REQUEST_PICK_LEGACY_FOLDER = 0x4E43;
+    private static final int REQUEST_CALENDAR_REMINDER_PERMISSIONS = 0x4E44;
     private static final int MAX_LEGACY_FOLDER_FILES = 20000;
     private static final int MAX_LEGACY_FOLDER_DEPTH = 32;
     private static final long MAX_LEGACY_FOLDER_BYTES = 4L * 1024L * 1024L * 1024L;
@@ -95,6 +98,7 @@ public class NoteNativePlugin extends CordovaPlugin {
     private CallbackContext pickFilesCallback;
     private CallbackContext exportFileCallback;
     private CallbackContext pickLegacyFolderCallback;
+    private CallbackContext calendarReminderCalendarsCallback;
     private File exportSourceFile;
     private volatile OperationState operationState;
 
@@ -304,6 +308,14 @@ public class NoteNativePlugin extends CordovaPlugin {
             restoreCalendarAlarms(callbackContext);
             return true;
         }
+        if ("getCalendarReminderCalendars".equals(action)) {
+            getCalendarReminderCalendars(callbackContext);
+            return true;
+        }
+        if ("openCalendarNotificationSettings".equals(action)) {
+            openCalendarNotificationSettings(callbackContext);
+            return true;
+        }
         return false;
     }
 
@@ -355,6 +367,55 @@ public class NoteNativePlugin extends CordovaPlugin {
             callbackContext.success(result);
         } catch (Exception error) {
             callbackContext.error("restoreCalendarAlarms failed: " + error.getMessage());
+        }
+    }
+
+    private boolean hasCalendarReminderPermissions() {
+        return cordova.hasPermission(Manifest.permission.READ_CALENDAR)
+                && cordova.hasPermission(Manifest.permission.WRITE_CALENDAR);
+    }
+
+    private void sendCalendarReminderCalendars(CallbackContext callbackContext) {
+        try {
+            Context context = cordova.getActivity().getApplicationContext();
+            callbackContext.success(
+                    NoteNativeSystemCalendar.listWritableCalendars(context));
+        } catch (Exception error) {
+            callbackContext.error(
+                    "getCalendarReminderCalendars failed: " + error.getMessage());
+        }
+    }
+
+    private void getCalendarReminderCalendars(CallbackContext callbackContext) {
+        if (hasCalendarReminderPermissions()) {
+            sendCalendarReminderCalendars(callbackContext);
+            return;
+        }
+        if (calendarReminderCalendarsCallback != null) {
+            callbackContext.error("CALENDAR_PERMISSION_REQUEST_IN_PROGRESS");
+            return;
+        }
+        calendarReminderCalendarsCallback = callbackContext;
+        cordova.requestPermissions(
+                this,
+                REQUEST_CALENDAR_REMINDER_PERMISSIONS,
+                new String[] {
+                        Manifest.permission.READ_CALENDAR,
+                        Manifest.permission.WRITE_CALENDAR,
+                });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+            int requestCode, String[] permissions, int[] grantResults) {
+        if (requestCode != REQUEST_CALENDAR_REMINDER_PERMISSIONS) return;
+        CallbackContext callbackContext = calendarReminderCalendarsCallback;
+        calendarReminderCalendarsCallback = null;
+        if (callbackContext == null) return;
+        if (hasCalendarReminderPermissions()) {
+            sendCalendarReminderCalendars(callbackContext);
+        } else {
+            callbackContext.error("CALENDAR_PERMISSION_DENIED");
         }
     }
 
@@ -494,6 +555,39 @@ public class NoteNativePlugin extends CordovaPlugin {
                         "setSecureDisplay failed: " + error.getMessage());
             }
         });
+    }
+
+    private void openCalendarNotificationSettings(CallbackContext callbackContext) {
+        try {
+            String calendarPackage = null;
+            String[] candidates = {
+                    "com.android.calendar",
+                    "com.google.android.calendar",
+                    "com.huawei.calendar",
+            };
+            for (String candidate : candidates) {
+                try {
+                    cordova.getActivity().getPackageManager()
+                            .getPackageInfo(candidate, 0);
+                    calendarPackage = candidate;
+                    break;
+                } catch (Exception ignored) {
+                    // Try the next common calendar package.
+                }
+            }
+            if (calendarPackage == null) {
+                callbackContext.error("未找到系统日历应用");
+                return;
+            }
+            Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+            intent.putExtra(Settings.EXTRA_APP_PACKAGE, calendarPackage);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            cordova.getActivity().startActivity(intent);
+            callbackContext.success();
+        } catch (Exception error) {
+            callbackContext.error(
+                    "openCalendarNotificationSettings failed: " + error.getMessage());
+        }
     }
 
     private ClipboardManager clipboardManager() {

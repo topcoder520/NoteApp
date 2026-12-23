@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  alarmDateKey,
   combineAlarmDateTime,
   formatAlarmDate,
   formatAlarmTime,
+  groupAlarmsByDate,
   nextAlarmDefaults,
   validateCalendarAlarm,
 } from '../../src/app/calendarAlarm.js';
@@ -44,5 +46,23 @@ describe('calendar alarm validation and formatting', () => {
     expect(formatAlarmDate(timestamp)).toBe('2026年12月23日 周三');
     expect(formatAlarmTime(timestamp)).toBe('10:05');
     expect(formatAlarmDate('bad')).toBe('');
+  });
+
+  it('groups future alarms by local date in time order', () => {
+    const now = new Date(2026, 11, 23, 12, 0, 0, 0).getTime();
+    const tomorrow = new Date(2026, 11, 24, 9, 30, 0, 0).getTime();
+    const afterTomorrow = new Date(2026, 11, 25, 18, 0, 0, 0).getTime();
+    const laterTomorrow = new Date(2026, 11, 24, 20, 0, 0, 0).getTime();
+    const groups = groupAlarmsByDate([
+      { id: 'after', triggerAt: afterTomorrow },
+      { id: 'later', triggerAt: laterTomorrow },
+      { id: 'missed', triggerAt: now - 1 },
+      { id: 'tomorrow', triggerAt: tomorrow },
+    ], now);
+
+    expect(alarmDateKey(tomorrow)).toBe('2026-12-24');
+    expect(groups.get('2026-12-24').map((alarm) => alarm.id)).toEqual(['tomorrow', 'later']);
+    expect(groups.get('2026-12-25').map((alarm) => alarm.id)).toEqual(['after']);
+    expect(groups.has('2026-12-23')).toBe(false);
   });
 });

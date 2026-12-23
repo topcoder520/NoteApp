@@ -1322,6 +1322,43 @@
   - 开机恢复接收器仍未做真实重启验证（此前说明仍适用）。
 - 测试基线不变：单元/集成 **121**、E2E **19**、lint 0、APK 16 KB 校验通过。
 
+### 系统日历提醒同步（2026-12-23 12:55）
+
+- 用户确认采用“同时写入系统日历提醒”方案。闹钟可写入系统日历，由华为日历负责在设定时间提醒；
+  即使 NoteApp 被系统强停/从最近任务划掉，系统日历提醒仍不受影响。默认开启“同步到系统日历”，
+  可在新建表单中关闭后仅用 NoteApp 提醒。
+- UI 与权限：新增“同步到系统日历”开关；首次进入请求 `READ_CALENDAR`/`WRITE_CALENDAR` 运行时权限
+  （Cordova `requestPermissions` + `onRequestPermissionsResult` 回调）。授权后通过
+  `getCalendarReminderCalendars` 列出可写日历（本机为 Phone id=1、BOSS直聘 id=3），第一项默认选中，
+  可在表单选择写入目标。开关/表单显示系统日历通知提示，并提供“打开日历通知设置”按钮；取消同步
+  闹钟的确认框会说明同时删除系统日历提醒；列表项标注“系统日历提醒”。
+- 原生实现：新增 `NoteNativeSystemCalendar`，用 CalendarContract 插入事件（标题=提醒内容、DTSTART=
+  triggerAt、DTEND=+5 分钟、时区、`HAS_ALARM=1`），并插入 minutes=0、METHOD_ALERT 的提醒；
+  `setCalendarAlarm` 接受 `calendarId`，成功后将 `calendarId`/`calendarEventId` 存入闹钟记录。
+  仍保留本地 AlarmManager 调度与前台保活服务：到点时本地 Receiver 若确认系统日历提醒仍存在，
+  就不再发 NoteApp 通知（避免双通知）；若事件/提醒被删除或权限丢失，则回退到 NoteApp 通知。
+  `cancelCalendarAlarm` 同时删除系统日历事件并返回 `calendarDeleted`；删除失败时页面提示手动处理。
+  清单新增 `READ_CALENDAR` / `WRITE_CALENDAR`。
+- Android 10 真机验证：
+  - 安装更新时华为安装器因新增日历权限弹出两次风险确认，随后应用内弹出“是否允许 Note笔记访问您的
+    日历？”选择“始终允许”；授权后列出 Phone、BOSS直聘 两个可写日历。
+  - UI 设置“系统日历测试”（12:44）后确认 CalendarProvider：events 行 id=21、title=系统日历测试、
+    dtstart=1798001040000（与 triggerAt 一致）、hasAlarm=1、calendar_id=1；reminders 行 event_id=21、
+    minutes=0、method=1。
+  - 首次测试发现系统日历提醒未显示：`AppSettings: com.android.calendar (10015) importance=NONE`，
+    说明本机系统日历通知当时被关闭（日志显示 Calendar AlertService 已尝试发布）。在系统设置里打开
+    “日历”的通知开关后重测。
+  - 系统日历通知已开启、应用存活时设置“系统日历测试二”（12:49）：到点后闹钟记录清空、前台服务停止，
+    活跃通知列表只有 `com.android.calendar` 的通知（标题“系统日历测试二”），没有 NoteApp 的同名通知
+    → 去重抑制生效。
+  - 设置“系统日历测试三”（12:50）后 `am force-stop`（pid 为空），到点仍出现
+    `com.android.calendar` 活跃通知：标题“系统日历测试三”、正文“今天 中午12:50 – 中午12:55”，
+    证明无需 NoteApp 进程；这正是从最近任务划掉触发强停后的等价路径。
+  - UI 取消“取消日历测试”：确认框含“同时删除系统日历中的提醒”，取消后 list/native 均为空，
+    CalendarProvider 对应 event 行删除；已清理测试事件 21–24、清空 SharedPreferences，并保持系统日历
+    通知为开启状态（否则方案失效）。提醒页新增“打开日历通知设置”按钮已验证能打开系统设置。
+- 测试基线不变：单元/集成 **121**、E2E **19**、lint 0、APK 16 KB 校验通过。
+
 ## 尚未完成（后续轮次继续）
 
 ### 待实施：超大文本粘贴优化（2026-12-23 已确认，暂不实现）

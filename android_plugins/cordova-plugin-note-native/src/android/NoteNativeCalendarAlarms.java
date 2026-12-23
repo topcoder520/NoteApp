@@ -140,11 +140,23 @@ final class NoteNativeCalendarAlarms {
         String id = input.optString("id", "").trim();
         if (id.isEmpty()) id = "alarm-" + UUID.randomUUID().toString();
 
+        long calendarId = input.optLong("calendarId", 0L);
+        long calendarEventId = 0L;
+        if (calendarId > 0L) {
+            JSONObject created = NoteNativeSystemCalendar.createReminder(
+                    context, calendarId, content, triggerAt);
+            calendarEventId = created.optLong("eventId", 0L);
+        }
+
         JSONObject alarm = new JSONObject();
         alarm.put("id", id);
         alarm.put("content", content);
         alarm.put("triggerAt", triggerAt);
         alarm.put("createdAt", System.currentTimeMillis());
+        if (calendarEventId > 0L) {
+            alarm.put("calendarId", calendarId);
+            alarm.put("calendarEventId", calendarEventId);
+        }
 
         JSONArray alarms = readAlarms(context);
         JSONArray next = new JSONArray();
@@ -153,6 +165,10 @@ final class NoteNativeCalendarAlarms {
             JSONObject item = alarms.optJSONObject(index);
             if (item == null) continue;
             if (id.equals(item.optString("id"))) {
+                long previousEventId = item.optLong("calendarEventId", 0L);
+                if (previousEventId > 0L && previousEventId != calendarEventId) {
+                    NoteNativeSystemCalendar.deleteReminder(context, previousEventId);
+                }
                 next.put(alarm);
                 replaced = true;
             } else {
@@ -162,8 +178,16 @@ final class NoteNativeCalendarAlarms {
         if (!replaced) next.put(alarm);
 
         cancelPendingIntent(context, id);
-        boolean exact = schedule(context, alarm);
-        writeAlarms(context, next);
+        boolean exact;
+        try {
+            exact = schedule(context, alarm);
+            writeAlarms(context, next);
+        } catch (Exception error) {
+            if (calendarEventId > 0L) {
+                NoteNativeSystemCalendar.deleteReminder(context, calendarEventId);
+            }
+            throw error;
+        }
         syncKeeper(context);
 
         JSONObject result = new JSONObject(alarm.toString());
@@ -199,18 +223,25 @@ final class NoteNativeCalendarAlarms {
         JSONArray alarms = readAlarms(context);
         JSONArray next = new JSONArray();
         boolean cancelled = false;
+        long calendarEventId = 0L;
         for (int index = 0; index < alarms.length(); index += 1) {
             JSONObject item = alarms.optJSONObject(index);
             if (item == null) continue;
             if (id.equals(item.optString("id"))) {
                 cancelled = true;
+                calendarEventId = item.optLong("calendarEventId", 0L);
             } else {
                 next.put(item);
             }
         }
+        boolean calendarDeleted = true;
         if (cancelled) {
             writeAlarms(context, next);
             cancelPendingIntent(context, id);
+            if (calendarEventId > 0L) {
+                calendarDeleted = NoteNativeSystemCalendar.deleteReminder(
+                        context, calendarEventId);
+            }
             NotificationManager manager = (NotificationManager) context
                     .getApplicationContext()
                     .getSystemService(Context.NOTIFICATION_SERVICE);
@@ -219,6 +250,7 @@ final class NoteNativeCalendarAlarms {
         }
         JSONObject result = new JSONObject();
         result.put("cancelled", cancelled);
+        result.put("calendarDeleted", calendarDeleted);
         return result;
     }
 
@@ -318,10 +350,13 @@ final class NoteNativeCalendarAlarms {
             return;
         }
         writeAlarms(context, remaining);
-        showNotification(
-                context,
-                id,
-                delivered.optString("content", DEFAULT_CONTENT));
+        long calendarEventId = delivered.optLong("calendarEventId", 0L);
+        if (!NoteNativeSystemCalendar.reminderExists(context, calendarEventId)) {
+            showNotification(
+                    context,
+                    id,
+                    delivered.optString("content", DEFAULT_CONTENT));
+        }
         syncKeeper(context);
     }
 

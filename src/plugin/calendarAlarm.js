@@ -51,3 +51,11 @@ export function getCalendarAlarmStatus() {
 export function restoreCalendarAlarms() {
   return callNativeWithoutOptions('restoreCalendarAlarms');
 }
+
+export function getCalendarReminderCalendars() {
+  return callNativeWithoutOptions('getCalendarReminderCalendars');
+}
+
+export function openCalendarNotificationSettings() {
+  return callNativeWithoutOptions('openCalendarNotificationSettings');
+}

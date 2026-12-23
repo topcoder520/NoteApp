@@ -102,6 +102,12 @@ copyFileToDatabase: function (options, success, error) {
     },
     restoreCalendarAlarms: function (success, error) {
         exec(success, error, 'NoteNative', 'restoreCalendarAlarms', []);
+    },
+    getCalendarReminderCalendars: function (success, error) {
+        exec(success, error, 'NoteNative', 'getCalendarReminderCalendars', []);
+    },
+    openCalendarNotificationSettings: function (success, error) {
+        exec(success, error, 'NoteNative', 'openCalendarNotificationSettings', []);
     }
 };
 

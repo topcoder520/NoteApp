@@ -16,11 +16,22 @@
             :show-confirm="false" :formatter="formatter" @select="SelectDate" @month-show="monthShow">
             <template v-slot:top-info="day">
                 <van-icon v-show="day.topInfo > 0" class="tips" color="#C4927A" name="bookmark" />
+                <van-icon v-show="day.hasAlarm" class="alarm-tips" name="bell" />
             </template>
         </van-calendar>
     </div>
     <van-popup v-model:show="showPopup" @click-overlay="cancelPop" position="bottom"
-        :style="{ height: '80%' }">
+        class="calendar-notes-popup" :style="{ height: '80%' }">
+        <div v-if="selectedDateAlarms.length" class="calendar-day-alarms">
+            <van-icon name="bell" size="14" />
+            <span class="calendar-day-alarms-label">当天闹钟</span>
+            <div class="calendar-day-alarms-scroll">
+                <span v-for="alarm in selectedDateAlarms" :key="alarm.id" class="calendar-day-alarm">
+                    <strong>{{ formatAlarmTime(alarm.triggerAt) }}</strong>
+                    <span>{{ alarm.content }}</span>
+                </span>
+            </div>
+        </div>
         <notes-view :Date="DateObj" :IsAll="true" :ShowNavBar="false" @openNotedetail="openNotedetail"></notes-view>
     </van-popup>
 </template>
@@ -29,6 +40,8 @@ import { useWindowSize } from '@vant/use';
 import { ref, onMounted, computed, reactive, onActivated, onDeactivated } from 'vue';
 import { getServices } from '@/app/context.js';
 import { calendar } from '@/plugin/calendar';
+import { calendarAlarmSupported, listCalendarAlarms } from '@/plugin/calendarAlarm.js';
+import { alarmDateKey, formatAlarmTime, groupAlarmsByDate } from '@/app/calendarAlarm.js';
 import { getPreMonths, getNextMonths } from '@/util/date';
 import { useRouter } from 'vue-router';
 
@@ -144,11 +157,34 @@ export default {
             //console.log('caleListData=>' + JSON.stringify(caleListData));
         };
         getCaleListData(new Date().getFullYear(), new Date().getMonth() + 1);
+        const calendarAlarms = ref([]);
+        const alarmsByDate = computed(() => groupAlarmsByDate(calendarAlarms.value, Date.now()));
+        let calendarAlarmTimer = null;
+
+        const loadCalendarAlarms = async () => {
+            if (!calendarAlarmSupported()) {
+                calendarAlarms.value = [];
+                return;
+            }
+            try {
+                const list = await listCalendarAlarms();
+                const now = Date.now();
+                calendarAlarms.value = (Array.isArray(list) ? list : [])
+                    .map((alarm) => ({ ...alarm, triggerAt: Number(alarm.triggerAt) }))
+                    .filter((alarm) => Number.isFinite(alarm.triggerAt) && alarm.triggerAt > now)
+                    .sort((left, right) => left.triggerAt - right.triggerAt);
+            } catch (error) {
+                console.warn('读取日历闹钟标记失败', error);
+                calendarAlarms.value = [];
+            }
+        };
+
         onMounted(() => {
             vheight.value = height.value - 80 + 'px';
         })
 
         const formatter = computed(() => {
+            const alarmDates = alarmsByDate.value;
             return (day) => {
                 const _time = new Date(day.date);
                 const y = _time.getFullYear();
@@ -180,6 +216,7 @@ export default {
                     day.bottomInfo = info.IDayCn;
                 }
                 hasData(day, y, m, d);
+                day.hasAlarm = alarmDates.has(`${y}-${m}-${d}`);
                 //console.log('测试Calendar');
                 return day;
             };
@@ -188,6 +225,11 @@ export default {
         //选择日期
         const showPopup = ref(false);
         const DateObj = reactive({ Year: 0, Month: 0, Day: 0 });
+        const selectedDateAlarms = computed(() => {
+            if (!DateObj.Year) return [];
+            const date = new Date(DateObj.Year, DateObj.Month - 1, DateObj.Day).getTime();
+            return alarmsByDate.value.get(alarmDateKey(date)) || [];
+        });
         const SelectDate = (value) => {
             const _time = new Date(value);
             const y = _time.getFullYear();
@@ -199,6 +241,7 @@ export default {
             DateObj.Month = m;
             DateObj.Day = d;
             console.log(JSON.stringify(DateObj));
+            void loadCalendarAlarms();
             showPopup.value = true;
             pushHistory();
         };
@@ -234,6 +277,12 @@ export default {
                 DateObj.Day = date.getDate();
             }
             getCaleListData(DateObj.Year, DateObj.Month);
+            void loadCalendarAlarms();
+            if (!calendarAlarmTimer) {
+                calendarAlarmTimer = setInterval(() => {
+                    if (isActived.value) void loadCalendarAlarms();
+                }, 30000);
+            }
 
             console.log('historyNote', historyNote.value.length);
             if (historyNote.value.length > 0) {
@@ -251,6 +300,10 @@ export default {
             if (calendarCheckTimer) {
                 clearTimeout(calendarCheckTimer);
                 calendarCheckTimer = null;
+            }
+            if (calendarAlarmTimer) {
+                clearInterval(calendarAlarmTimer);
+                calendarAlarmTimer = null;
             }
         });
         const historyNote = ref([]);
@@ -306,6 +359,8 @@ export default {
             monthShow,
             showPopup,
             DateObj,
+            selectedDateAlarms,
+            formatAlarmTime,
             cancelPop,
             openNotedetail,
             clickRightEvent,
@@ -361,6 +416,20 @@ export default {
             background-color: var(--danger);
             border-radius: 50%;
         }
+
+        .alarm-tips {
+            position: absolute;
+            top: 5px;
+            left: 6px;
+            z-index: 1;
+            color: #C4927A;
+            font-size: 12px;
+            line-height: 1;
+        }
+
+        .van-calendar__day--selected .alarm-tips {
+            color: #fff;
+        }
     }
 
     .van-calendar__day {
@@ -370,6 +439,56 @@ export default {
     .van-calendar__day--selected {
         background-color: var(--accent);
         border-radius: var(--radius-input);
+    }
+}
+
+.calendar-day-alarms {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 1001;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    height: 46px;
+    padding: 0 14px;
+    overflow: hidden;
+    border-bottom: 1px solid var(--border-light);
+    background: var(--bg-card);
+    color: var(--accent-dark);
+}
+
+.calendar-day-alarms-label {
+    flex: none;
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+
+.calendar-day-alarms-scroll {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: none;
+}
+
+.calendar-day-alarm {
+    display: inline-flex;
+    flex: none;
+    align-items: baseline;
+    gap: 4px;
+    color: var(--text-primary);
+    font-size: 11px;
+
+    strong {
+        color: var(--accent-dark);
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
     }
 }
 </style>
