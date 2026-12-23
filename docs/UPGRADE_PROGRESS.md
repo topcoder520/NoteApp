@@ -1228,6 +1228,66 @@
 - 测试：新增 `readingProgress.test.js`（3 个用例）及 `reading-progress.spec.js`；单元/集成测试
   **119** 个通过，浏览器 E2E **17** 个通过；JS lint 0；Debug APK 16 KB 静态校验通过。
 
+### 日历滚动/切换后的空白修复与懒渲染性能回退修正（2026-12-23）
+
+- 现象：日历页偶尔在向上翻月份时日期不显示；与 Vant Calendar 的 `lazy-render` 空白问题一致。
+- 初次修复尝试设置 `:lazy-render="false"`（84 个月、2557 个日期单元全部渲染）；但用户实测
+  打开日历和点击日期都明显卡顿，恢复不够顺滑，因此**不能以全量渲染作为最终方案**。
+- 最终修复（保持懒渲染 + 可见性看门狗）：
+  - `van-calendar` 恢复 `lazy-render=true`；在日历外层用 `@scroll.capture.passive` 监听滚动，
+    并在 `onActivated` 后 160ms 安排检查；
+  - 判断实际可见月份是否全部为占位：Vant 的真实日期单元有 `role="gridcell"`，懒占位单元没有；
+    不能用 `.van-calendar__day` 总数判断实际日期（初次排查的错误选择器把占位也计入了日期）；
+  - 若可见月份没有真实日期，先保持原位置±1px 轻推一次滚动并还原，重新触发 Vant 内部的可见性
+    重算；最多尝试两次，仍异常时仅该会话退回 `:lazy-render="false"` 作为保底，避免日期空白；
+  - 滚动、Tab 切换、`month-show` 数据加载和 formatter 逻辑保持不变。
+- Android 10 真机验证（保持懒渲染，未触发保底）：
+  - 打开 Calendar 约 **452ms**（相比全量渲染约 1202ms，同一 CDP 计时口径），84 个月；
+    仅 151 个真实日期单元实际渲染，其余隐藏月份为 412 个占位单元，当前月 2026-12 的 6 个标记正常；
+    可见月份为 31/31/28 个真实日期；
+  - 从底部到顶部共 47 个滚动位置扫描，可见月份真实日期最少 28 个，空白月份 0 个，
+    保底未触发（真实日期总数保持 151），无 pageerror；Tab 往返后的 E2E 检查同样通过。
+- 测试：`calendar.spec.js` 已改用 `[role="gridcell"]` 识别真实日期，并检查占位仍存在（防止再次误关懒渲染）、
+  滚动与 Tab 往返后可见月份均有真实日期；单元/集成测试 **119** 个通过，浏览器 E2E **18** 个通过；
+  JS lint 0；Debug APK 16 KB 静态校验通过。
+
+### 日历闹钟（2026-12-23）
+
+- 入口与交互：日历页右上角新增“闹钟”入口（带当前选中日期预填）；`CalendarAlarmView` 新建提醒时可填写
+  提醒内容、日期、时间，下方列出待触发闹钟，支持确认后取消；打开时读取系统通知/精确闹钟状态，
+  权限不足时显示提示。提醒页在回到前台（Cordova `resume`、`visibilitychange`）、路由激活和每 30 秒
+  刷新，避免闹钟已触发后仍显示旧条目。
+- 调度实现：使用 Android 系统 `AlarmManager` + `BroadcastReceiver`，不是常驻前台的 Service。
+  `NoteNativeCalendarAlarms` 把一次性闹钟（id/content/triggerAt）保存在应用 SharedPreferences
+  （`note_native_calendar_alarms`）；`AlarmManager.setExactAndAllowWhileIdle(RTC_WAKEUP, ...)` 调度，
+  进程被系统杀掉仍由系统唤醒接收器；`getStatus` 在精确闹钟权限受限时回退 `setAndAllowWhileIdle`，
+  返回实际是否精确调度。触发时 `NoteNativeAlarmReceiver` 删除持久条目、创建高优先级“日历闹钟”通知频道
+  （系统闹钟提示音 + 振动），标题“日历闹钟”，正文为提醒内容；点击通知会打开应用。
+- 恢复：清单加入 `RECEIVE_BOOT_COMPLETED`、`POST_NOTIFICATIONS`、`SCHEDULE_EXACT_ALARM`、`VIBRATE`；
+  `NoteNativeAlarmRestoreReceiver` 监听 `BOOT_COMPLETED` / QUICKBOOT_POWERON / `MY_PACKAGE_REPLACED` /
+`TIME_SET` / `TIMEZONE_CHANGED`，重新调度仍未来的 SharedPreferences 条目。浏览器环境无原生桥接时
+显示不支持，权限不足时页面提示；**当前验收范围仍仅 Android 10**；Android 13+ 通知运行时授权引导、Android 12+ 精确闹钟
+  授权跳转尚未实现，系统权限不足时只提示并通过回退/状态展示，未在其上实测。
+- Android 10 真机验证（HUAWEI YAL-AL10，sdk29，`getCalendarAlarmStatus`:
+  `notificationsGranted=true, exactAlarmAllowed=true`）：
+  - 日历“闹钟”入口 → 提醒页 → 填“测试闹钟”/11:53 设置成功，列表显示且 native `setCalendarAlarm`
+    返回 `exact=true`；随后按 Home 并 `am kill`（pid 17404 → 无进程），11:53:00 系统启动
+    `NoteNativeAlarmReceiver` 并发出通知，`dumpsys notification` 记录标题“日历闹钟”、正文“测试闹钟”，
+    logcat 确认 `hasValidSound=true, hasValidVibrate=true` 与 Interrupting；触发后条目由 native 删除。
+  - 仅按 Home（进程仍存活，pid 18552）设置“后台提醒”/11:55：通知出现在通知栏并可读到
+    “Note笔记 / 日历闹钟 / 后台提醒”，截图确认布局；点击通知回到应用。
+  - 验证发现应用活着时通知触发后提醒页仍显示旧条目；已增加 resume/visibility/30s 刷新。复测以 native
+    设置“真实恢复测试”（+25s）→ Home → 后台到点发通知 → 前台恢复，页面列表自动清空，无 pageerror。
+  - UI 设置“取消测试”（11:58）→ 重新载入页面仍存在（SharedPreferences 持久化）→ 取消确认 →
+    列表/ native 列表为空，`dumpsys alarm` 无该包条目；闹钟已触发后重新载入页面列表也为 0。
+  - 开机恢复清单/接收器已编译进 APK；**未实际重启手机验证**：force-stop 后 Android 会清掉
+    AlarmManager 条目，用 `adb shell am broadcast BOOT_COMPLETED` 模拟会被系统以 uid 2000 无权限拒绝，
+    因此不能把它作为开机恢复证据。强制停止应用后系统取消该应用闹钟是 Android 平台行为，
+    与通过 Home/系统回收进程不同。
+- 测试：新增 `tests/app/calendarAlarm.test.js`（日期时间校验/格式化）与
+  `tests/e2e/calendar-alarm.spec.js`（日历入口到闹钟页）；单元/集成测试 **121** 个通过，
+  浏览器 E2E **19** 个通过；JS lint 0；Debug APK 16 KB 静态校验通过。
+
 ## 尚未完成（后续轮次继续）
 
 ### 待实施：超大文本粘贴优化（2026-12-23 已确认，暂不实现）

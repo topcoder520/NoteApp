@@ -87,6 +87,18 @@ copyFileToDatabase: function (options, success, error) {
     },
     shareFile: function (options, success, error) {
         exec(success, error, 'NoteNative', 'shareFile', [options || {}]);
+    },
+    setCalendarAlarm: function (options, success, error) {
+        exec(success, error, 'NoteNative', 'setCalendarAlarm', [options || {}]);
+    },
+    listCalendarAlarms: function (success, error) {
+        exec(success, error, 'NoteNative', 'listCalendarAlarms', []);
+    },
+    cancelCalendarAlarm: function (options, success, error) {
+        exec(success, error, 'NoteNative', 'cancelCalendarAlarm', [options || {}]);
+    },
+    getCalendarAlarmStatus: function (success, error) {
+        exec(success, error, 'NoteNative', 'getCalendarAlarmStatus', []);
     }
 };
 

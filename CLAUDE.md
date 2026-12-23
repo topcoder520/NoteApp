@@ -62,6 +62,7 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 - 文件打开/分享（`openFile`、`shareFile`，通过 FileProvider 临时授权）
 - 生物识别（`isBiometricAvailable`、`biometricAuthenticate`）与屏幕保护（`setSecureDisplay`，切换 `FLAG_SECURE`）
 - 剪贴板（`copyText`、`pasteText`、`clearClipboard`）
+- 日历闹钟（`setCalendarAlarm`、`listCalendarAlarms`、`cancelCalendarAlarm`、`getCalendarAlarmStatus`，使用 AlarmManager + BroadcastReceiver + 通知频道）
 
 `src/platform/cordova/cordovaMedia.js`、`src/platform/cordova/cordovaResourceStore.js` 和 `src/plugin/file.js` 封装这些能力；长截图逻辑在 `src/plugin/longScreenshot.js`。
 
@@ -79,6 +80,8 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 - 编辑器列表标记已修复：共享 `note-content.less` 恢复 `ul`/`ol` 的 disc/decimal 及嵌套 marker（此前被 Vant 全局 reset 清掉）；文字颜色改为 12 项底部调色板（含默认清除，hex/rgb 归一化选中态）；阅读器点击正文图片直接打开全屏大图预览，长按（Vant `longPress`）才弹出仅含保存到下载/分享图片的操作菜单。自动备份调度在启动及每次解锁回前台后重新检查（旧的模块级 once 标记会让长驻进程超过 24h 后不再触发）；设备当前两份自动备份，最近一份 12-22 18:15，24h 间隔下截至 12-23 00:03 尚未到期，retention=3 / 4GiB 设置未超限。
 - 设置页已按“安全 / 自动备份 / 备份与恢复 / 笔记管理 / 数据维护”五组带标题分区；保留条件显示，底部 padding 88px 避免最后一项被固定 TabBar 遮挡。
 - 阅读页新增“回到首行”浮钮（滚动超过 240px 显示，点击立即归零）和按笔记保存的阅读进度（`app_setting["readingProgress:<Id>"]` 存 `scrollTop`/`scrollRatio`/`updatedAt`，滚动 300ms 防抖、切换与卸载时冲刷，加载后用 ratio 恢复）；Android 10 验证 Id=1001 在 60,000px 处关页重进和冷重启后均恢复。超大文本粘贴优化方案已记录在 `docs/UPGRADE_PROGRESS.md` 的“尚未完成”中，暂不实现。
+- 日历页保持 Vant 懒渲染（全量渲染 2557 天会卡顿）；通过 `calendar-wrap` 滚动捕获 + `onActivated` 检查的可见性看门狗，发现可见月份只剩占位时先 ±1px 滚动轻推触发 Vant 重算，两次无效才在该会话退回 `lazy-render=false` 保底。真实日期用 `[role="gridcell"]` 判断（占位 `.van-calendar__day` 没有该 role）。Android 10 实测打开约 452ms（全量约 1202ms），151 个实际日期渲染、扫描 47 个位置无空白、保底未触发；E2E `calendar.spec.js` 覆盖占位存在、滚动与 Tab 往返。
+- 日历闹钟已实现：日历右上角“闹钟”进入 `CalendarAlarmView`，可设置/查看/取消一次性提醒；原生 `NoteNativeCalendarAlarms` 用 SharedPreferences + AlarmManager（精确优先、失败回退 idle 闹钟）+ Receiver 发高优先级“日历闹钟”通知，条目在触发后移除。`NoteNativeAlarmRestoreReceiver` 处理开机/更新时间/应用更新重调度（清单已配置，未做真实重启验证）；提醒页监听 Cordova `resume`、`visibilitychange` 和 30s 刷新，避免触发后列表残留。Android 10 验证：进程被 `am kill` 后闹钟仍触发且有声音/振动日志；Home 后通知栏可见并点击打开；UI 取消、持久化、恢复刷新通过。Android 12+ 精确闹钟回退与 Android 13+ 通知运行时授权未在设备矩阵验收。
 - 应用内 ZIP 备份/恢复已落地：`src/core/backup/`、`src/app/backupManager.js`、`src/app/backupScheduler.js`；Cordova 自动备份保留 7 份、24 小时检查，设置页支持手动导出/导入、自动备份恢复、旧版应用 ZIP/文件夹导入；普通备份恢复前会先创建回滚快照，并支持把 v1 表结构备份转换为当前 schema；已压缩 MIME 资源备份时不做二次 deflate。自动备份另有总容量上限（默认 4 GiB，可在设置页选择保留份数 1–7 和空间上限 2/4/8 GB 或“不限”），超额时清理最旧自动备份并始终保留最新一份；手动/旧版备份不受影响。
 - 启动后约 8 秒会调度资源 GC（24 小时一次、保留 24 小时、清理无引用资源行及其文件，并扫描无数据行的存储孤儿文件）；恢复/旧版导入后会清理旧数据库跟踪的资源文件，删除失败的资源行可在后续 GC 重试。
 - 应用锁在启动前先显示全屏门禁，验证失败/取消时保持锁屏并提供重试/退出；Cordova 后台停留超过 30 秒会在恢复时重新验证。API 37 模拟器已验证设备凭据/虚拟指纹启动解锁和后台 30 秒重入；截屏与最近任务保护通过原生 `FLAG_SECURE` 实现，启动和设置开关联动，真机已验证防截屏、最近任务隐藏和开关切换；用户已确认应用锁开启后的真机启动解锁/后台重入完整链路验证完成。
@@ -96,7 +99,7 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 - 已清理未使用的路由出口、全局组件和死删除逻辑，列表 key 使用业务 `Id`；架构文档 P0/P1/P2 状态表已同步，搜索 LIKE 模糊查询暂保留。
 - Cordova 安全源下使用 hash 路由，避免刷新 SPA 路径时 asset loader 找不到 `www/Setting`。
 - `npm run lint` 已清零；`.github/workflows/ci.yml` 在 push/PR 上运行 lint、单元/集成测试、E2E 和 Web 构建，并有独立的 Android Debug 构建 + `npm run verify:apk` job（远端尚未首次运行）。
-- 当前测试基线：单元/集成测试 119 个、浏览器 E2E 17 个。
+- 当前测试基线：单元/集成测试 121 个、浏览器 E2E 19 个。
 - 当前验收范围（2026-12-22 负责人确认）：仅 Android 10；Android 7–9 / 11–16 设备矩阵和 Android 7–9 SAF 回退真机验证暂缓、后续再验证；当前测试继续使用现有测试签名、不轮换，Git 历史清理由人工处理。正式发布前仍按 `docs/RELEASE.md` 执行新密钥和发布检查。
 
 ## 构建钩子

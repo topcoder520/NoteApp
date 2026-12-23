@@ -28,6 +28,9 @@
         </config-file>
         <source-file src="src/android/NoteNativePlugin.java" target-dir="src/com/github/topcoder520/notenative" />
         <source-file src="src/android/NoteNativeFileProvider.java" target-dir="src/com/github/topcoder520/notenative" />
+        <source-file src="src/android/NoteNativeCalendarAlarms.java" target-dir="src/com/github/topcoder520/notenative" />
+        <source-file src="src/android/NoteNativeAlarmReceiver.java" target-dir="src/com/github/topcoder520/notenative" />
+        <source-file src="src/android/NoteNativeAlarmRestoreReceiver.java" target-dir="src/com/github/topcoder520/notenative" />
         <source-file src="src/android/res/xml/note_native_file_paths.xml" target-dir="res/xml" />
     </platform>
 </plugin>

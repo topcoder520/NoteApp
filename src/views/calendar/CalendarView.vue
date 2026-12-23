@@ -1,15 +1,24 @@
 <template>
     <van-nav-bar title="日历" @click-right="clickRightEvent">
-        <!-- <template #right>
-            <router-link to="/Search"> <van-icon name="search" size="18" /></router-link>
-        </template> -->
-    </van-nav-bar>
-    <van-calendar :show-title="false" :show-subtitle="false" color="#8B9E8B" :min-date="minDate" :max-date="maxDate" :poppable="false"
-        :show-confirm="false" :formatter="formatter" @select="SelectDate" @month-show="monthShow">
-        <template v-slot:top-info="day">
-            <van-icon v-show="day.topInfo > 0" class="tips" color="#C4927A" name="bookmark" />
+        <template #right>
+            <span class="calendar-alarm-entry">
+                <van-icon name="bell" size="16" />
+                <span>闹钟</span>
+            </span>
         </template>
-    </van-calendar>
+    </van-nav-bar>
+    <div ref="calendarRoot" class="calendar-wrap" @scroll.capture.passive="onCalendarScroll">
+        <!-- Keep lazy rendering for smooth date selection. A small watchdog
+             below re-triggers Vant's visibility calculation if a visible
+             month is left with placeholder days after fast scrolling or
+             returning to this kept-alive tab. -->
+        <van-calendar :lazy-render="calendarLazyRender" :show-title="false" :show-subtitle="false" color="#8B9E8B" :min-date="minDate" :max-date="maxDate" :poppable="false"
+            :show-confirm="false" :formatter="formatter" @select="SelectDate" @month-show="monthShow">
+            <template v-slot:top-info="day">
+                <van-icon v-show="day.topInfo > 0" class="tips" color="#C4927A" name="bookmark" />
+            </template>
+        </van-calendar>
+    </div>
     <van-popup v-model:show="showPopup" @click-overlay="cancelPop" position="bottom"
         :style="{ height: '80%' }">
         <notes-view :Date="DateObj" :IsAll="true" :ShowNavBar="false" @openNotedetail="openNotedetail"></notes-view>
@@ -38,6 +47,77 @@ export default {
 
         const vheight = ref('100%');
         const { height } = useWindowSize();
+        const calendarRoot = ref(null);
+        const calendarLazyRender = ref(true);
+        let calendarCheckTimer = null;
+        let calendarNudgeCount = 0;
+        let calendarNudging = false;
+
+        function calendarBody() {
+            return calendarRoot.value?.querySelector('.van-calendar__body') || null;
+        }
+
+        function hasBlankVisibleMonth() {
+            const body = calendarBody();
+            if (!body) return false;
+            const bounds = body.getBoundingClientRect();
+            return Array.from(calendarRoot.value.querySelectorAll('.van-calendar__month'))
+                .some((month) => {
+                    const rect = month.getBoundingClientRect();
+                    if (rect.bottom <= bounds.top + 1 || rect.top >= bounds.bottom - 1) {
+                        return false;
+                    }
+                    if (month.querySelectorAll('.van-calendar__day').length === 0) return false;
+                    // Vant renders lazy placeholders as plain .van-calendar__day
+                    // cells without role="gridcell"; real date cells have it.
+                    return month.querySelectorAll(
+                        '.van-calendar__day[role="gridcell"]',
+                    ).length === 0;
+                });
+        }
+
+        function nudgeCalendarVisibility() {
+            const body = calendarBody();
+            if (!body || calendarNudging) return;
+            calendarNudging = true;
+            const top = body.scrollTop;
+            const nudgedTop = top > 0 ? top - 1 : 1;
+            body.scrollTop = nudgedTop;
+            requestAnimationFrame(() => {
+                if (Math.abs(body.scrollTop - nudgedTop) <= 2) body.scrollTop = top;
+                calendarNudging = false;
+            });
+        }
+
+        function scheduleCalendarVisibilityCheck(delay = 80) {
+            if (calendarCheckTimer) clearTimeout(calendarCheckTimer);
+            calendarCheckTimer = setTimeout(() => {
+                calendarCheckTimer = null;
+                checkCalendarVisibility();
+            }, delay);
+        }
+
+        function checkCalendarVisibility() {
+            if (!hasBlankVisibleMonth()) {
+                calendarNudgeCount = 0;
+                return;
+            }
+            if (calendarNudgeCount >= 2) {
+                // Defensive fallback for an unexpected Vant visibility state:
+                // showing every month is slower, but never leaves dates blank.
+                calendarLazyRender.value = false;
+                calendarNudgeCount = 0;
+                return;
+            }
+            calendarNudgeCount += 1;
+            nudgeCalendarVisibility();
+            scheduleCalendarVisibilityCheck(120);
+        }
+
+        function onCalendarScroll() {
+            scheduleCalendarVisibilityCheck();
+        }
+
         //获取日历数据
         const caleListData = reactive({});
         const getCaleListData = async (Year, Month) => {
@@ -163,10 +243,15 @@ export default {
                     showPopup.value = true;
                 }, 100);
             }
+            scheduleCalendarVisibilityCheck(160);
         });
         onDeactivated(() => {
             console.log("deactived");
             isActived.value = false;
+            if (calendarCheckTimer) {
+                clearTimeout(calendarCheckTimer);
+                calendarCheckTimer = null;
+            }
         });
         const historyNote = ref([]);
         const openNotedetail = (data) => {
@@ -202,11 +287,18 @@ export default {
 
         //点击标题右侧按钮事件
         const clickRightEvent = ()=>{
-            console.log('click right');
-
+            const query = {};
+            if (DateObj.Year > 0) {
+                const pad = (value) => String(value).padStart(2, '0');
+                query.date = `${DateObj.Year}-${pad(DateObj.Month)}-${pad(DateObj.Day)}`;
+            }
+            router.push({ path: '/CalendarAlarm', query });
         }
         return {
             vheight,
+            calendarRoot,
+            calendarLazyRender,
+            onCalendarScroll,
             minDate: new Date(nowDate.getFullYear() - 3, 0, 1),
             maxDate: new Date(nowDate.getFullYear() + 3, 11, 31),
             formatter,
@@ -222,6 +314,15 @@ export default {
 }
 </script>
 <style lang="less">
+.calendar-alarm-entry {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--accent-dark);
+    font-size: 14px;
+    font-weight: 500;
+}
+
 #app {
     background-color: var(--bg-card);
 

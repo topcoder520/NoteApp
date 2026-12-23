@@ -10,6 +10,7 @@ const AddNoteView = () => import('../views/notes/AddNoteView.vue')
 const ViewNoteView = () => import('../views/notes/ViewNoteView.vue')
 const NoteArchiveView = () => import('../views/notes/NoteArchiveView.vue')
 const CategoryDetailView = () => import('../views/category/CategoryDetailView.vue')
+const CalendarAlarmView = () => import('../views/calendar/CalendarAlarmView.vue')
 
 const routes = [
   {
@@ -66,6 +67,14 @@ const routes = [
     path: '/Calendar',
     name: 'CalendarView',
     component: CalendarView
+  },
+  {
+    path: '/CalendarAlarm',
+    name: 'CalendarAlarmView',
+    meta: { hideTabBar: true },
+    components: {
+      NewNote: CalendarAlarmView
+    }
   },
   {
     path: '/Search',

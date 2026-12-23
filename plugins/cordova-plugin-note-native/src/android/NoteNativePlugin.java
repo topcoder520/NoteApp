@@ -284,7 +284,62 @@ public class NoteNativePlugin extends CordovaPlugin {
             openOrShareFile(args.optJSONObject(0), true, callbackContext);
             return true;
         }
+        if ("setCalendarAlarm".equals(action)) {
+            setCalendarAlarm(args.optJSONObject(0), callbackContext);
+            return true;
+        }
+        if ("listCalendarAlarms".equals(action)) {
+            listCalendarAlarms(callbackContext);
+            return true;
+        }
+        if ("cancelCalendarAlarm".equals(action)) {
+            cancelCalendarAlarm(args.optJSONObject(0), callbackContext);
+            return true;
+        }
+        if ("getCalendarAlarmStatus".equals(action)) {
+            getCalendarAlarmStatus(callbackContext);
+            return true;
+        }
         return false;
+    }
+
+    private void setCalendarAlarm(JSONObject options, CallbackContext callbackContext) {
+        try {
+            Context context = cordova.getActivity().getApplicationContext();
+            callbackContext.success(NoteNativeCalendarAlarms.setAlarm(context, options));
+        } catch (Exception error) {
+            callbackContext.error("setCalendarAlarm failed: " + error.getMessage());
+        }
+    }
+
+    private void listCalendarAlarms(CallbackContext callbackContext) {
+        try {
+            Context context = cordova.getActivity().getApplicationContext();
+            callbackContext.success(NoteNativeCalendarAlarms.listAlarms(context));
+        } catch (Exception error) {
+            callbackContext.error("listCalendarAlarms failed: " + error.getMessage());
+        }
+    }
+
+    private void cancelCalendarAlarm(JSONObject options, CallbackContext callbackContext) {
+        try {
+            String id = options == null ? "" : options.optString("id", "");
+            if (id.trim().isEmpty()) throw new IllegalArgumentException("缺少闹钟 ID");
+            Context context = cordova.getActivity().getApplicationContext();
+            callbackContext.success(
+                    NoteNativeCalendarAlarms.cancelAlarm(context, id));
+        } catch (Exception error) {
+            callbackContext.error("cancelCalendarAlarm failed: " + error.getMessage());
+        }
+    }
+
+    private void getCalendarAlarmStatus(CallbackContext callbackContext) {
+        try {
+            Context context = cordova.getActivity().getApplicationContext();
+            callbackContext.success(NoteNativeCalendarAlarms.getStatus(context));
+        } catch (Exception error) {
+            callbackContext.error("getCalendarAlarmStatus failed: " + error.getMessage());
+        }
     }
 
     private int allowedAuthenticators(boolean allowDeviceCredential) {
