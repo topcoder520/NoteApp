@@ -1416,6 +1416,40 @@
   下载文件名与临时文件清理、空内容拒绝）；单元/集成测试 **126** 个通过，浏览器 E2E **19** 个通过；
   lint 0；APK 16 KB 校验通过。
 
+### 笔记详情右下角目录按钮可点性修复与点击关闭（2026-12-25）
+
+- 现象：笔记详情页右下角的“打开分类/目录”按钮很难点出侧边弹窗。检查 CSS 发现旧 `.leftMenu` 为
+  `position: fixed; width: 44px; right: -22px;`，按钮一半在屏幕外，只有 22px 的窄条可点，
+  且 `:active` 还会继续右移到 `-18px`；边缘区域也可能与系统手势冲突。
+- 修复：改成真正的 `<button type="button">` 并加动态 `aria-label`（打开/关闭分类目录）；按钮完整显示在
+  `right: 18px`、`bottom: calc(96px + safe-area)`，52×52px，圆角 16px，显示 bars 图标和“目录”文字；
+  增加视觉反馈（按下缩放、浅色背景）和 focus-visible 轮廓，不再移出屏幕。位置在“回到首行”按钮
+  （bottom 24px + safe-area，52×52）上方，二者不重叠。`openMenu` 改为切换：点击按钮打开分类弹窗，
+  弹窗打开时按钮文案变为“关闭”、图标变为 cross，再次点击同位置按钮即可关闭；第三次点击可重新打开。
+  按钮 z-index 2100 高于 Vant 弹窗（本机实测 popup z=2002），弹窗打开时按钮仍在最上层可点。
+- Android 10 真机验证：打开 Id=251 笔记，`.leftMenu` 的 rect 为 x=290、y=596、52×52（视口
+  360×744，right=342、bottom=648），完整位于屏幕内且“目录”文字可见；用 CDP 的 touchStart/touchEnd
+  点击按钮中心，成功打开标题为“c#学习/UML 设计模式”的侧边分类弹窗（2 条目录项），无 pageerror。
+  打开后按钮变为“关闭”/aria-label“关闭分类目录”，`elementFromPoint` 中心仍是 `.leftMenu`；
+  再点关闭，菜单不可见，再点重新打开并再次关闭均成功。
+- 测试：新增 `tests/e2e/reader-directory-button.spec.js`，创建并打开笔记后断言按钮完全在视口内、
+  尺寸≥48px、文案“目录”可见、点击可显示 `.menutitle` 弹窗，并断言文案/aria-label 切换及再次
+  点击隐藏弹窗；单元/集成测试 **126** 个通过，
+  浏览器 E2E **20** 个通过；lint 0；APK 16 KB 校验通过。
+
+### 应用锁页面按钮间距优化（2026-12-25）
+
+- 现象：锁定页“验证身份”和“退出应用”两个按钮紧贴在一起。检查发现原 `.app-lock-exit`
+  `margin-top: 10px` 与 Vant `.van-button { margin: 0; }` 选择器同优先级，但编译后的 Vant 规则
+  排在后面，最终 computed `margin-top` 为 0，两个 44px 按钮上下边界直接相接。
+- 修复：用 `.app-lock-actions` 包裹两个按钮，设置 `display: flex; flex-direction: column;
+  gap: 14px;`，不再依赖按钮自身 `margin` 与 Vant 样式的加载顺序；移除 `.app-lock-exit` 的
+  `margin-top` 规则。按钮高度和文案不变。
+- Android 10 真机验证（锁定状态，视口 360×744）：卡片 312×292px，`.app-lock-actions`
+  `flex-direction: column; gap: 14px`；“验证身份”rect y=394.166–438.166，“退出应用”rect
+  y=452.166–496.166，17 到 52 之间（实际 14 CSS px）出现清晰间隔；截图确认布局正常，无 pageerror。
+- 测试基线不变：单元/集成 **126**、E2E **20**、lint 0、APK 16 KB 校验通过。
+
 ## 尚未完成（后续轮次继续）
 
 ### 待实施：超大文本粘贴优化（2026-12-23 已确认，暂不实现）

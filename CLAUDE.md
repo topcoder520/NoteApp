@@ -85,6 +85,8 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 - 系统日历提醒同步已实现（用户选择的“划掉应用后仍提醒”方案）：`CalendarAlarmView` 默认开启“同步到系统日历”，首次请求 READ/WRITE_CALENDAR，授权后列出可写日历（本机 Phone / BOSS直聘）。`NoteNativeSystemCalendar` 向 CalendarContract 插入 event（标题=提醒内容，DTSTART=triggerAt，5 分钟）和 minutes=0/METHOD_ALERT reminder；闹钟记录保存 `calendarId`/`calendarEventId`；取消时同时删除事件，取消失败会提示；本地 Receiver 到点先查提醒仍存在则抑制 NoteApp 通知，不存在则回退。已增加“打开日历通知设置”按钮。Android 10 实测：本机 Calendar 通知默认关闭，开启后同步事件在 `am force-stop`（pid 为空）时仍由 `com.android.calendar` 通知；应用存活时仅日历通知无重复；取消删除日历事件通过；权限弹窗/日历选择/事件与提醒行均已核对。**必须保持系统日历通知开启**；Android 13+ 运行时通知授权等设备矩阵仍未验收。
 - 日历页现在会显示闹钟标记：`CalendarView` 激活/前台每 30 秒调用 native `listCalendarAlarms`，用 `groupAlarmsByDate` 按本地日期分组，在有闹钟的日期格左上角显示铃铛（与右上角笔记 bookmark 点共存，懒渲染保持）。点击日期打开原笔记弹窗时，若当天有闹钟，顶部卡片显示动态标题（当天为“当天闹钟”，其他日期为“M月D日闹钟”，跨年带年份）+数量，每个闹钟按“时间+内容”竖向一行（约 24vh 后区内纵向滚动，无需横向滑动）；有摘要时隐藏 nav 的 46px 顶部空白去除，笔记列表紧随。真机验证当天/24 日标题正确、4 行纵向排列、下方笔记正常；取消测试后仅保留用户的“日历提醒”闹钟。
 - 笔记导出新增 HTML：ViewNoteView“导出内容”子菜单追加“导出 HTML”，调用 `src/app/noteHtmlExport.js`。导出文档为自包含 HTML（内联样式、标题/创建时间/导出时间，正文经 DOMPurify 清洗，checkbox disabled，外链 target blank），图片通过资源服务读字节后以 data URL 嵌入，缺失图片显示占位。文件名 `安全标题-时间.html`，经临时文件 + `saveFileToDownloads('text/html')` 保存并清理。Android 10 真机验证 Id=251“单例模式”导出为 28,603 字节 HTML（含 1 张内嵌 data 图片、无 script），测试文件已删；新增 `noteHtmlExport.test.js` 3 用例。
+- 笔记详情右下角目录按钮已改为完全可见的 52×52 按钮（原 `.leftMenu` width 44px、right -22px 只有 22px 窄条可点）；位于 right 18px、bottom 96px+safe-area，显示 bars 图标+“目录”，在“回到首行”按钮上方且不重叠。`openMenu` 改为切换：点击打开分类弹窗，按钮文案/图标变为“关闭”/cross、aria-label 变关闭分类目录；再次点击关闭，反复可用；按钮 z-index 2100 高于弹窗（实测 2002），弹窗上方 ElementFromPoint 仍命中 leftMenu。Android 10 实测 rect x=290..342/视口 360，打开、关闭、重开均无 pageerror；`reader-directory-button.spec.js` 覆盖切换。
+- 应用锁页两个按钮（验证身份/退出应用）已用 `.app-lock-actions` flex column + gap 14px 包裹；原 `.app-lock-exit margin-top:10px` 被后加载的 Vant `.van-button{margin:0}` 同优先级覆盖，实测两按钮无间距。Android 10 锁定页验证 gap=14px，两 44px 按钮上下边界不再相接，截图正常。
 - 应用内 ZIP 备份/恢复已落地：`src/core/backup/`、`src/app/backupManager.js`、`src/app/backupScheduler.js`；Cordova 自动备份保留 7 份、24 小时检查，设置页支持手动导出/导入、自动备份恢复、旧版应用 ZIP/文件夹导入；普通备份恢复前会先创建回滚快照，并支持把 v1 表结构备份转换为当前 schema；已压缩 MIME 资源备份时不做二次 deflate。自动备份另有总容量上限（默认 4 GiB，可在设置页选择保留份数 1–7 和空间上限 2/4/8 GB 或“不限”），超额时清理最旧自动备份并始终保留最新一份；手动/旧版备份不受影响。
 - 启动后约 8 秒会调度资源 GC（24 小时一次、保留 24 小时、清理无引用资源行及其文件，并扫描无数据行的存储孤儿文件）；恢复/旧版导入后会清理旧数据库跟踪的资源文件，删除失败的资源行可在后续 GC 重试。
 - 应用锁在启动前先显示全屏门禁，验证失败/取消时保持锁屏并提供重试/退出；Cordova 后台停留超过 30 秒会在恢复时重新验证。API 37 模拟器已验证设备凭据/虚拟指纹启动解锁和后台 30 秒重入；截屏与最近任务保护通过原生 `FLAG_SECURE` 实现，启动和设置开关联动，真机已验证防截屏、最近任务隐藏和开关切换；用户已确认应用锁开启后的真机启动解锁/后台重入完整链路验证完成。
@@ -102,7 +104,7 @@ Android 构建依赖 JDK 21、Android SDK 36 和 Gradle。发布构建通过 `sc
 - 已清理未使用的路由出口、全局组件和死删除逻辑，列表 key 使用业务 `Id`；架构文档 P0/P1/P2 状态表已同步，搜索 LIKE 模糊查询暂保留。
 - Cordova 安全源下使用 hash 路由，避免刷新 SPA 路径时 asset loader 找不到 `www/Setting`。
 - `npm run lint` 已清零；`.github/workflows/ci.yml` 在 push/PR 上运行 lint、单元/集成测试、E2E 和 Web 构建，并有独立的 Android Debug 构建 + `npm run verify:apk` job（远端尚未首次运行）。
-- 当前测试基线：单元/集成测试 126 个、浏览器 E2E 19 个。
+- 当前测试基线：单元/集成测试 126 个、浏览器 E2E 20 个。
 - 当前验收范围（2026-12-22 负责人确认）：仅 Android 10；Android 7–9 / 11–16 设备矩阵和 Android 7–9 SAF 回退真机验证暂缓、后续再验证；当前测试继续使用现有测试签名、不轮换，Git 历史清理由人工处理。正式发布前仍按 `docs/RELEASE.md` 执行新密钥和发布检查。
 
 ## 构建钩子

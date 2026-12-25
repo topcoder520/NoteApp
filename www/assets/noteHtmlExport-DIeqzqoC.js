@@ -1,4 +1,4 @@
-import{t as e}from"./sanitize-C1vyJBHV.js";import{l as t}from"./index-BBQ63asV.js";import{r as n,t as r}from"./cordovaTempFiles-CQrjSll1.js";import{n as i}from"./ViewNoteView-Zp3sJF-R.js";import{safeExportBaseName as a}from"./noteTextExport-iIZ8TODL.js";var o=`
+import{t as e}from"./sanitize-C1vyJBHV.js";import{l as t}from"./index-B_Q3QTfl.js";import{r as n,t as r}from"./cordovaTempFiles-CQrjSll1.js";import{n as i}from"./ViewNoteView-jQ9lbQ4-.js";import{safeExportBaseName as a}from"./noteTextExport-DD7O1zhu.js";var o=`
 * { box-sizing: border-box; }
 html { background: #F9F6F0; -webkit-text-size-adjust: 100%; }
 body {

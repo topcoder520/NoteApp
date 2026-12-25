@@ -25,9 +25,11 @@
       <p class="app-lock-message">
         {{ lockBusy ? '正在验证身份…' : (lockError || '请验证身份后继续使用') }}
       </p>
-      <van-button type="primary" block :loading="lockBusy" :disabled="lockBusy"
-        @click="retryUnlock">验证身份</van-button>
-      <van-button block plain class="app-lock-exit" @click="exitApp">退出应用</van-button>
+      <div class="app-lock-actions">
+        <van-button type="primary" block :loading="lockBusy" :disabled="lockBusy"
+          @click="retryUnlock">验证身份</van-button>
+        <van-button block plain class="app-lock-exit" @click="exitApp">退出应用</van-button>
+      </div>
     </div>
   </div>
 </template>
@@ -374,7 +376,9 @@ export default {
   line-height: 1.6;
 }
 
-.app-lock-exit {
-  margin-top: 10px;
+.app-lock-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 </style>

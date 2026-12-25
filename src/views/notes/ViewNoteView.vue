@@ -11,9 +11,10 @@
                 <label class="category-name">{{ categoryName }}</label>
             </template>
         </van-cell> -->
-        <button type="button" class="leftMenu" aria-label="打开分类目录" @click="openMenu">
-            <van-icon name="bars" size="18" />
-            <span class="leftMenu-label">目录</span>
+        <button type="button" class="leftMenu"
+            :aria-label="showRightMenu ? '关闭分类目录' : '打开分类目录'" @click="openMenu">
+            <van-icon :name="showRightMenu ? 'cross' : 'bars'" size="18" />
+            <span class="leftMenu-label">{{ showRightMenu ? '关闭' : '目录' }}</span>
         </button>
         <div class="note-content" :class="{ 'note-content-scroll': contentVersion > 0 }" ref="noteContent"
             @scroll.passive="onNoteScroll">
@@ -657,6 +658,10 @@ export default {
         //目录
         const showRightMenu = ref(false);
         const openMenu = () => {
+            if (showRightMenu.value) {
+                showRightMenu.value = false;
+                return;
+            }
             showRightMenu.value = true;
             if (note_category_Id.value > 0) {
                 onLoadMenuData(note_category_Id.value);
