@@ -11,9 +11,10 @@
                 <label class="category-name">{{ categoryName }}</label>
             </template>
         </van-cell> -->
-        <div class="leftMenu" @click="openMenu">
-            <van-icon name="arrow-left" />
-        </div>
+        <button type="button" class="leftMenu" aria-label="打开分类目录" @click="openMenu">
+            <van-icon name="bars" size="18" />
+            <span class="leftMenu-label">目录</span>
+        </button>
         <div class="note-content" :class="{ 'note-content-scroll': contentVersion > 0 }" ref="noteContent"
             @scroll.passive="onNoteScroll">
             <div v-if="contentVersion === null" class="note-loading">加载中…</div>
@@ -508,6 +509,7 @@ export default {
             { name: '保存为长图' },
             { name: '导出 PDF' },
             { name: '导出文本' },
+            { name: '导出 HTML' },
         ];
         const screenshotProgress = ref({ visible: false, message: '', percent: 0 });
         const updateScreenshotProgress = (progress) => {
@@ -579,9 +581,29 @@ export default {
             }
         };
 
+        const exportCurrentNoteHtml = async () => {
+            try {
+                const { exportNoteHtml } = await import('@/app/noteHtmlExport.js');
+                await exportNoteHtml({
+                    html: content.value,
+                    title: PageTitle.value,
+                    createTime: createTime.value,
+                    resources: services.resources,
+                });
+                Toast.success('HTML 已导出');
+            } catch (error) {
+                console.error('导出 HTML 失败', error);
+                Toast.fail(`导出 HTML 失败：${error?.message || error}`);
+            }
+        };
+
         const onSelectScreenshot = async (_action, index) => {
             if (index === 2) {
                 await exportCurrentNoteText();
+                return;
+            }
+            if (index === 3) {
+                await exportCurrentNoteHtml();
                 return;
             }
             const format = index === 1 ? 'pdf' : 'image';
@@ -824,24 +846,43 @@ export default {
     }
 
     .leftMenu {
-        display: inline-block;
         position: fixed;
-        width: 44px;
-        height: 44px;
-        right: -22px;
-        bottom: 200px;
-        background: var(--bg-card);
-        line-height: 44px;
-        padding-left: 4px;
-        text-align: left;
-        border-radius: 50%;
-        box-shadow: 0 2px 12px rgba(var(--shadow-color-base), 0.08);
-        z-index: 2000;
-        transition: right 0.2s ease;
+        right: 18px;
+        bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        width: 52px;
+        height: 52px;
+        padding: 0;
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        background: rgba(255, 253, 249, 0.96);
+        color: var(--accent-dark);
+        font-family: inherit;
+        box-shadow: 0 4px 16px rgba(var(--shadow-color-base), 0.16);
+        z-index: 2100;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        transition: transform 0.15s ease, background-color 0.15s ease;
 
         &:active {
-            right: -18px;
+            transform: scale(0.96);
+            background: var(--accent-light);
         }
+
+        &:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+    }
+
+    .leftMenu-label {
+        font-size: 10px;
+        line-height: 1.1;
+        letter-spacing: 0.04em;
     }
 }
 

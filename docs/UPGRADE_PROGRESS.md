@@ -1108,7 +1108,7 @@
   - `MAX_LONG_SCREENSHOT_SEGMENTS = 80`；超过上限时在开始渲染前抛出
     `LongScreenshotTooLongError`（`code: SCREENSHOT_TOO_LONG`、`segmentCount`），进度层立刻关闭；
   - 图片缩放不足以保持清晰的错误现在提示使用“导出文本”或分段导出，不再误导用户回到同样很慢的 PDF；
-  - 备注菜单“导出长截图”改为“导出内容”，子菜单为“保存为长图 / 导出 PDF / 导出文本”；
+  - 备注菜单“导出长截图”改为“导出内容”，子菜单为“保存为长图 / 导出 PDF / 导出文本 / 导出 HTML”（HTML 于 2026-12-25 追加）；
   - 图片/PDF 判定为过长时弹确认框显示预计段数，并可直接确认“导出文本”。
 - 文本导出：
   - 新增 `src/app/noteTextExport.js`：保留段落换行、任务勾选、图片占位和表格单元格，写 UTF-8 BOM
@@ -1390,6 +1390,30 @@
     用户的 3 条日历提醒）；取消两条测试后保留用户 4 条“日历提醒”，未改动用户闹钟。
 - 测试：`groupAlarmsByDate` 增加单元用例（本地日期分组、过滤过期、按时间排序）；单元/集成测试
   **123** 个通过（另含 `alarmDayHeading` 当天/同年/跨年用例），浏览器 E2E **19** 个通过；
+  lint 0；APK 16 KB 校验通过。
+
+### 笔记导出 HTML（2026-12-25）
+
+- 入口：笔记“导出内容”子菜单在“导出文本”后追加“导出 HTML”，由 `ViewNoteView` 的
+  `exportCurrentNoteHtml` 调用 `src/app/noteHtmlExport.js` 的 `exportNoteHtml`。
+- 实现：
+  - 使用 `sanitizeContentFragment` 清洗笔记 HTML，保留标题、列表、任务、表格、代码块、引用、
+    链接、内联颜色等；`<script>` 等危险标签被移除；任务 checkbox 按 `data-checked` 设置
+    checked 并 disabled；http(s) 链接增加 `target="_blank" rel="noopener noreferrer"`。
+  - 通过 `services.resources.getResource/readBytes` 读取正文中的 `img[data-resource-id]`，把图片
+    以 `data:<mime>;base64,...` 嵌入同一 HTML（同图缓存）；资源缺失时移除 src 并保留
+    `data-resource-missing=true` 占位。文档不依赖外部图片、CSS 或网络。
+  - 输出带 `<!doctype html>`、`lang="zh-CN"`、charset/viewport、标题、创建时间和导出时间；
+    内置独立响应式 CSS（与阅读器配色一致，含打印样式），不引用应用样式表。
+  - 文件名 `安全标题-YYYYMMDD-HHmmssSSS.html`；经缓存临时文件 + `saveFileToDownloads`
+    （`text/html`；MediaStore，旧版本 SAF 回退）保存，随后删除临时文件。
+- Android 10 真机验证：打开 Id=251“单例模式”，导出内容子菜单显示“导出 HTML”，点击后显示
+  “HTML 已导出”，无 pageerror；得到 `Download/NoteApp/单例模式-20261225-174459568.html`
+  （28,603 字节）。文件以 `<!doctype html>` 开头，包含 `<title>单例模式</title>`、内嵌 `<style>`、
+  标题/正文、导出时间；1 个 `<img>` 使用 1 个 `data:image/...;base64` src，无 `<script>`；测试文件
+  已删除。导出 HTML 体积随嵌入图片增长，缺失图片显示占位，不阻止其余内容导出。
+- 测试：新增 `tests/app/noteHtmlExport.test.js`（3 个用例：自包含文档/消毒/图片嵌入/任务与链接、
+  下载文件名与临时文件清理、空内容拒绝）；单元/集成测试 **126** 个通过，浏览器 E2E **19** 个通过；
   lint 0；APK 16 KB 校验通过。
 
 ## 尚未完成（后续轮次继续）
